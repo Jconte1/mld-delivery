@@ -6,6 +6,7 @@ import { deliveryDetailsExpired } from "./deliveryDetailsExpiration";
 import { parseDateInputValue, validateRequestedDeliveryDateEligibility } from "./deliveryDateEligibility";
 import { enqueueDeliveryConfirmationAttributeWriteback, SMS_CONFIRMED_VIA_VALUE } from "./deliveryConfirmationAttributeWritebackQueue";
 import { enqueueDeliveryRequestedDateWriteback } from "./deliveryRequestedDateWritebackQueue";
+import { createDeliveryDateChangeNotification } from "./deliveryDateChangeNotifications";
 
 export const buildDeliveryNotificationGroupLink = (token: string) => `${getDeliveryAppBaseUrl()}/group/${encodeURIComponent(token)}`;
 export const groupCustomerInclude = {
@@ -118,6 +119,9 @@ export async function respondToNotificationGroup(params: {
       manualReviewReason: requestedDate ? "NEW_DATE_REQUESTED" : undefined,
     } });
     if (updated.count !== ids.length) throw new Error("confirmation_changed_during_response");
+    if (requestedDate) {
+      for (const confirmationId of ids) await createDeliveryDateChangeNotification(tx, confirmationId, params.source);
+    }
     return true;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   if (!claimed) return { outcome: "already_recorded", jobs: [] };

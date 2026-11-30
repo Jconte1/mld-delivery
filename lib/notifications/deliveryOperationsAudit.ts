@@ -174,11 +174,12 @@ export function buildOperationsAudit(input: OperationsAuditInput) {
   for (const rows of duplicateGroups.values()) if (rows.length > 1)
     issue("Possible duplicate send", str(rows[0].Order), str(rows[0].Interval), `${rows.length} accepted attempts for the same notification purpose`, "Compare attempt IDs and fallback history", rows.map(row => row["Attempt ID"]).join(","));
   for (const row of input.internal) {
-    const interval = str(row.purpose).includes("NO_RESPONSE") ? "39" : "8";
+    const dateChange = row.purpose === "DELIVERY_DATE_CHANGE_REQUESTED";
+    const interval = dateChange ? "42/41/40" : str(row.purpose).includes("NO_RESPONSE") ? "39" : "8";
     sends.push({ Order: order(row), Interval: interval, Action: str(row.purpose), Channel: "INTERNAL EMAIL", Recipient: mask(row.recipientEmail),
       Status: str(row.status), "Provider accepted": row.status === "SENT" && row.sentAt ? "yes" : "no", "Delivery evidence": "Not verified",
       "Sent at UTC": str(row.sentAt), "Sent in coverage": within(row.sentAt) ? "yes" : "no", "Provider ID": str(row.providerMessageId), "Event ID": str(row.id), Error: str(row.reasonFailed ?? row.reasonSkipped) });
-    if (row.status !== "SENT") issue("Internal escalation", order(row), interval, str(row.reasonFailed ?? row.reasonSkipped ?? row.status), "Check salesperson/internal recipient and dispatch", str(row.id), age(row.createdAt));
+    if (row.status !== "SENT") issue(dateChange ? "Salesperson date-change alert" : "Internal escalation", order(row), interval, str(row.reasonFailed ?? row.reasonSkipped ?? row.status), "Check salesperson/internal recipient and dispatch", str(row.id), age(row.createdAt));
   }
   const addWriteback = (row: AuditRecord, kind: string, target: string, jobId: unknown, status: unknown, result: unknown, error: unknown, changed: unknown) => {
     const job = input.jobs[str(jobId)];

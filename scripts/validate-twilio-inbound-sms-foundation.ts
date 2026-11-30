@@ -8,6 +8,7 @@ import {
   NotificationChannel,
   NotificationEventStatus,
   NotificationIntervalType,
+  type PrismaClient,
 } from "../lib/generated/prisma/client";
 import { handleTwilioInboundSms } from "../lib/notifications/handleTwilioInboundSms";
 import { handleTwilioMessageStatus } from "../lib/notifications/handleTwilioMessageStatus";
@@ -238,9 +239,27 @@ class MockDeliveryStore {
   smsOptOuts: SmsOptOutRecord[] = [];
   inboundMessages: TwilioInboundRecord[] = [];
   statusCallbacks: TwilioStatusRecord[] = [];
+  dateChangeNotifications: Record<string, unknown>[] = [];
   private sequence = 1;
 
   readonly client = {
+    $transaction: (async (run: (tx: unknown) => Promise<unknown>) => {
+      const confirmations = structuredClone(this.deliveryConfirmations);
+      const alerts = structuredClone(this.dateChangeNotifications);
+      try { return await run(this.client); }
+      catch (error) { this.deliveryConfirmations = confirmations; this.dateChangeNotifications = alerts; throw error; }
+    }) as PrismaClient["$transaction"],
+    internalNotificationEvent: {
+      upsert: async (args: { create: Record<string, unknown> }) => {
+        const data = args.create;
+        const existing = this.dateChangeNotifications.find(row => row.orderDeliveryGroupId === data.orderDeliveryGroupId &&
+          +new Date(String(row.deliveryDate)) === +new Date(String(data.deliveryDate)) && row.purpose === data.purpose);
+        if (existing) return { id: String(existing.id) };
+        const row = { ...data, id: this.id("date-change-alert") };
+        this.dateChangeNotifications.push(row);
+        return { id: row.id };
+      },
+    },
     contact: {
       findMany: async (args: {
         where?: { OR?: Array<Record<string, { in?: string[]; not?: null }>> };
@@ -375,6 +394,10 @@ class MockDeliveryStore {
       },
     },
     deliveryConfirmation: {
+      findUnique: async (args: { where: { id: string } }) => {
+        const row = this.deliveryConfirmations.find(record => record.id === args.where.id);
+        return row ? this.decorateConfirmation(row) : null;
+      },
       findMany: async (args: { where?: Record<string, unknown> }) =>
         this.deliveryConfirmations
           .filter((record) => this.confirmationMatchesWhere(record, args.where))
@@ -707,6 +730,8 @@ class MockDeliveryStore {
     where: Record<string, unknown> | undefined
   ) {
     if (!where) return true;
+    if (typeof where.id === "string" && record.id !== where.id) return false;
+    if (where.requestedNewDateAt === null && record.requestedNewDateAt !== null) return false;
 
     const idWhere = where.id as { in?: string[] } | undefined;
     if (idWhere?.in && !idWhere.in.includes(record.id)) return false;
@@ -803,6 +828,7 @@ async function runInboundReplyValidation() {
         fetchImpl: mockQueueFetch(requests),
       },
     });
+    assertEqual(store.dateChangeNotifications.length, 0, "SMS confirmation does not create a bump alert");
 
     assertEqual(result.matchStatus, "MATCHED", `${input} match status`);
     assertEqual(confirmation.status, DeliveryConfirmationStatus.CONFIRMED, `${input} status`);
@@ -846,6 +872,7 @@ async function runInboundReplyValidation() {
     queueOptions: duplicateOptions,
   });
   assertEqual(changeConfirmation.status, DeliveryConfirmationStatus.AWAITING_NEW_DATE, "N status");
+  assertEqual(changeStore.dateChangeNotifications.length, 0, "N without date does not alert salesperson");
   assertIncludes(changeResult.responseMessage, "preferred delivery date", "N response");
 
   const dateAfterNStore = new MockDeliveryStore();
@@ -871,6 +898,7 @@ async function runInboundReplyValidation() {
     "date after N requested date"
   );
   assertEqual(dateAfterN.manualReviewRequired, true, "date after N manual review");
+  assertEqual(dateAfterNStore.dateChangeNotifications.length, 1, "valid SMS date creates salesperson alert atomically");
   assertEqual(
     duplicateRequests.length,
     dateAfterNQueueCount + 1,

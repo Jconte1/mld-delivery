@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "validate:delivery-date-change-notifications": "tsx scripts/validate-delivery-date-change-notifications.ts",
     "validate:notification-order-groups": "tsx scripts/validate-notification-order-groups.ts",
     "validate:notification-salesperson-contact": "tsx scripts/validate-notification-salesperson-contact.ts",
     "demo": "tsx -r dotenv/config scripts/run-delivery-demo.ts",

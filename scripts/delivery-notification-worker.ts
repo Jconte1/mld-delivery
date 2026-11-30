@@ -18,6 +18,7 @@ import {
   reconcileOrderThankYouWritebacks,
   runScheduledOrderThankYou,
 } from "../lib/notifications/orderThankYou";
+import { dispatchDeliveryDateChangeNotifications } from "../lib/notifications/deliveryDateChangeNotifications";
 import { addDays, dateKey } from "../lib/notifications/helpers";
 import {
   normalizeDeliveryOrderScope,
@@ -477,6 +478,8 @@ async function main() {
   });
 
   let lastOperationsReportDate: string | null = null;
+  const noteScope = options.orderType && options.orderNumber
+    ? { orderType: options.orderType, orderNumber: options.orderNumber } : undefined;
 
   do {
     // Check persisted regional success on startup and subsequent polls, before notifications.
@@ -490,6 +493,14 @@ async function main() {
       }
     }
     const now = new Date();
+    if (!options.dryRun) {
+      try {
+        const alerts = await dispatchDeliveryDateChangeNotifications({ orderScope: noteScope });
+        if (alerts.checked) log(alerts.ok && !alerts.missingRecipients ? "info" : "error", "delivery_date_change_notifications", alerts);
+      } catch (error) {
+        log("error", "delivery_date_change_notifications_failed", { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     const result = await runDeliveryNotificationWorkerTick({
       ...options,
       now,

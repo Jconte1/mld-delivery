@@ -30,6 +30,7 @@ import {
   normalizeCustomerDisplayText,
 } from "@/lib/notifications/helpers";
 import { getActiveSalespersonContact } from "@/lib/notifications/salespersonContactCache";
+import { saveDeliveryDateChangeResponse } from "@/lib/notifications/deliveryDateChangeNotifications";
 import { prisma } from "@/lib/prisma";
 import { DeliveryItemsForThisDelivery } from "@/app/delivery/components/DeliveryItemsForThisDelivery";
 import { SalespersonContactBlock } from "@/app/delivery/components/SalespersonContactBlock";
@@ -269,8 +270,9 @@ async function requestDifferentDate(formData: FormData) {
   }
 
   const now = new Date();
-  await prisma.deliveryConfirmation.update({
-    where: { id: confirmation.id },
+  const accepted = await saveDeliveryDateChangeResponse(prisma, {
+    confirmationId: confirmation.id,
+    source: "WEBPAGE",
     data: {
       status: DeliveryConfirmationStatus.NEW_DATE_REQUESTED,
       changeRequestedAt: now,
@@ -284,6 +286,7 @@ async function requestDifferentDate(formData: FormData) {
         "Customer requested a different delivery date through the webpage confirmation link.",
     },
   });
+  if (!accepted) redirectToConfirmation(token, { updated: "already_final" });
 
   try {
     const lineNumbers = await loadDeliveryRequestedDateWritebackLineNumbers({

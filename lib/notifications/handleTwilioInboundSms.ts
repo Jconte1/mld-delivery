@@ -43,11 +43,12 @@ import { normalizeSmsPhoneForOptOut } from "@/lib/notifications/notificationAddr
 import { prisma } from "@/lib/prisma";
 import type { TwilioFormPayload } from "@/lib/notifications/twilioWebhook";
 import { groupCustomerInclude, respondToNotificationGroup, type CustomerResponsePorts } from "./deliveryNotificationGroupCustomer";
+import { saveDeliveryDateChangeResponse } from "./deliveryDateChangeNotifications";
 
 type DeliveryTwilioInboundClient = Pick<
   typeof prisma,
   "twilioInboundMessage" | "deliveryConfirmation" | "smsOptOut" | "contact" | "orderDeliveryGroupLine"
-> & Partial<Pick<typeof prisma, "deliveryNotificationGroup">>;
+> & Partial<Pick<typeof prisma, "deliveryNotificationGroup" | "$transaction">>;
 
 type InboundCandidate = Awaited<ReturnType<typeof findActiveDeliveryConfirmationCandidates>>[number];
 
@@ -597,8 +598,10 @@ async function applyRequestedDate(params: {
     return { responseMessage: validation.responseMessage, writebackJobId: null, error: null };
   }
 
-  await params.client.deliveryConfirmation.update({
-    where: { id: params.candidate.id },
+  if (!params.client.$transaction) throw new Error("Requested-date response requires a transactional client");
+  const accepted = await saveDeliveryDateChangeResponse(params.client as Pick<typeof prisma, "$transaction">, {
+    confirmationId: params.candidate.id,
+    source: "SMS",
     data: {
       status: DeliveryConfirmationStatus.NEW_DATE_REQUESTED,
       responseChannel: NotificationChannel.SMS,
@@ -619,6 +622,8 @@ async function applyRequestedDate(params: {
       lastSmsResponseBody: params.body,
     },
   });
+
+  if (!accepted) return { responseMessage: "MLD: A response has already been recorded for this delivery. Please contact your salesperson for additional changes. Reply STOP to opt out.", writebackJobId: null, error: null };
 
   const responseMessage = getSmsNewDateReceivedMessage(validation.date);
 

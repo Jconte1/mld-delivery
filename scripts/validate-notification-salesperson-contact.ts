@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { appendSalespersonSmsContact, renderSalespersonContactText, renderGroupedSalespersonContactText } from "../lib/notifications/salespersonContactDisplay";
+import { appendSalespersonSmsContact, renderGroupedIntervalSms, renderSalespersonContactText, renderGroupedSalespersonContactText } from "../lib/notifications/salespersonContactDisplay";
 import { renderDeliveryReminderMessage } from "../lib/notifications/helpers";
 import { render42DaySmsConfirmationMessage, render42DaySmsConfirmationReminderMessage } from "../lib/notifications/deliveryConfirmationSms";
 import { render42DayEmailConfirmationReminderMessage } from "../lib/notifications/deliveryConfirmationEmail";
@@ -36,6 +36,8 @@ const sms = [
 ];
 for (const body of sms) {
   const rendered = appendSalespersonSmsContact(body, footer);
+  assert.match(rendered, /^MLD[^\n]*:\n\n/, "order heading is its own paragraph, like 42-day SMS");
+  assert.doesNotMatch(rendered, /(?<!\n)\n(?!\n)|\n{3,}/, "paragraphs use exactly one blank line");
   assert.match(rendered, /Questions\? Contact Alex Morgan at 801-555-0142 or alex@example.test\./);
   assert(rendered.endsWith(`${footer}\n\nReply STOP to opt out.`));
   assert.equal(rendered.split("Reply STOP to opt out.").length - 1, 1);
@@ -67,12 +69,35 @@ const grouped = renderGroupedSalespersonContactText([{ orderNumber: "SO1", conta
 assert.match(grouped, /Order SO1: Questions\? Contact Alex Morgan/);
 assert.match(grouped, /Order PL2: Questions\? Contact Sam Green/);
 assert.match(grouped, /Order HW3: Questions\? Contact your MLD salesperson\./);
+assert.doesNotMatch(grouped, /(?<!\n)\n(?!\n)|\n{3,}/);
+for (const body of sms) {
+  for (const contactText of [footer, grouped, renderSalespersonContactText(null)]) {
+    const second = body.replaceAll(sample.orderNumber, "PL123678");
+    const message = renderGroupedIntervalSms([body, second], contactText);
+    assert(message.startsWith(body.replace(/\n\nReply STOP to opt out\.$/, "")));
+    assert(message.includes("PL123678"), "second order remains in grouped text");
+    assert.equal(message.split("Reply STOP to opt out.").length - 1, 1, "one group opt-out footer");
+    assert.equal(message.split(contactText).length - 1, 1, "one consolidated contact section");
+    assert(message.endsWith(`${contactText}\n\nReply STOP to opt out.`));
+    assert.doesNotMatch(message, /(?<!\n)\n(?!\n)|\n{3,}/);
+  }
+}
+const paymentGroup = renderGroupedIntervalSms([
+  render14DayDeliveryReminderSms(sample),
+  render14DayDeliveryReminderSms({ ...sample, orderNumber: "PL123678", paymentDue: false }),
+], footer);
+assert.equal(paymentGroup.split("Balance owed prior to scheduling Delivery:").length - 1, 1,
+  "per-order payment differences are preserved");
 
 const dispatcher = readFileSync(new URL("../lib/notifications/deliveryNotificationDispatcher.ts", import.meta.url), "utf8");
 assert.match(dispatcher, /const rendered = await renderForChannelContent/);
 assert.match(dispatcher, /textBody: appendSalespersonSmsContact\(rendered.textBody/);
 assert.match(dispatcher, /groupedContactText = renderGroupedSalespersonContactText/);
+assert.match(dispatcher, /body: renderGroupedIntervalSms\(messages, groupedContactText\)/);
+assert.match(dispatcher, /renderForChannelContent\(\{ event, channel: "SMS"/,
+  "group order sections are rendered without individual salesperson footers");
 const thankYou = readFileSync(new URL("../lib/notifications/orderThankYou.ts", import.meta.url), "utf8");
 assert.doesNotMatch(thankYou, /salespersonContact: selected.selectedChannel === "EMAIL"/);
-console.log(JSON.stringify({ ok: true, smsScenarios: sms.length, reminderEmailScenarios: 2,
+console.log(JSON.stringify({ ok: true, smsScenarios: sms.length, groupedSpacingScenarios: sms.length * 3,
+  mixedPaymentGroup: true, reminderEmailScenarios: 2,
   groupedContacts: "same, different, missing", providerCalls: 0, databaseWrites: 0, erpCalls: 0 }));

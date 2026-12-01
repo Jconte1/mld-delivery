@@ -58,7 +58,7 @@ import {
 } from "@/lib/notifications/notificationAddressNormalization";
 import { getPaymentDeadlineDate } from "@/lib/notifications/paymentDeadlineBusinessDays";
 import { getActiveSalespersonContact } from "@/lib/notifications/salespersonContactCache";
-import { appendSalespersonSmsContact, renderSalespersonContactText, renderGroupedSalespersonContactText,
+import { appendSalespersonSmsContact, renderGroupedIntervalSms, renderSalespersonContactText, renderGroupedSalespersonContactText,
   type SalespersonContactInput } from "@/lib/notifications/salespersonContactDisplay";
 import { prisma } from "@/lib/prisma";
 import { evaluateAndRecordDeliveryTenDayConfirmation } from "@/lib/notifications/deliveryTenDayConfirmation";
@@ -2034,29 +2034,39 @@ export async function dispatchGroupedDeliveryNotifications(options: DispatchDeli
     const report = { orders: group.members.map(m => `${m.orderType}/${m.orderNumber}`), eventIds,
       channel: first.channel, memberCount: eventIds.length, membershipKey: group.membershipKey };
     const render = async () => {
+      const groupedContactText = renderGroupedSalespersonContactText(await Promise.all(group.members.map(async member => {
+        const memberEvent = prepared.events.find(e => e.id === member.eventId)!;
+        return { orderNumber: member.orderNumber, contact: await getActiveSalespersonContact(memberEvent.order.salespersonNumber, client) };
+      })));
       if (["DAY_180", "DAY_90", "DAY_60", "DAY_42"].includes(first.interval)) {
         const event = prepared.events.find(e => e.id === first.eventId)!;
         const buyerGroup = [...new Set(group.members.map(member => {
           const order = prepared.events.find(e => e.id === member.eventId)!.order;
           return formatOrderGroup(order.buyerGroup, order.orderType);
         }).filter(Boolean))].join(" / ") || null;
-        const groupedContactText = renderGroupedSalespersonContactText(await Promise.all(group.members.map(async member => {
-          const memberEvent = prepared.events.find(e => e.id === member.eventId)!;
-          return { orderNumber: member.orderNumber, contact: await getActiveSalespersonContact(memberEvent.order.salespersonNumber, client) };
-        })));
         const combined = await renderForChannel({ event: { ...event, order: { ...event.order, buyerGroup }, orderNumber: group.members.map(m => m.orderNumber).join(", ") },
           channel: first.channel, client, groupedContactText, groupLink: groupToken ? buildDeliveryNotificationGroupLink(groupToken) : undefined });
         return { subject: combined.subject ?? `MLD delivery: ${report.orders.join(", ")}`, body: combined.textBody };
+      }
+      const subject = `MLD ${[...new Set(group.members.map(member => {
+        const order = prepared.events.find(e => e.id === member.eventId)!.order;
+        return formatOrderGroup(order.buyerGroup, order.orderType);
+      }).filter(Boolean))].join(" / ")} delivery reminder: ${report.orders.join(", ")}`;
+      if (first.channel === "SMS") {
+        const messages = await Promise.all(group.members.map(async member => {
+          const event = prepared.events.find(e => e.id === member.eventId)!;
+          const message = await renderForChannelContent({ event, channel: "SMS", client, salespersonContact: null,
+            groupLink: groupToken ? buildDeliveryNotificationGroupLink(groupToken) : undefined });
+          return message.textBody;
+        }));
+        return { subject, body: renderGroupedIntervalSms(messages, groupedContactText) };
       }
       if (groupToken) {
         for (const event of prepared.events) prepared.messages.set(event.id, await renderForChannel({ event, channel: first.channel, client,
           groupLink: buildDeliveryNotificationGroupLink(groupToken) }));
       }
       return ({
-      subject: `MLD ${[...new Set(group.members.map(member => {
-        const order = prepared.events.find(e => e.id === member.eventId)!.order;
-        return formatOrderGroup(order.buyerGroup, order.orderType);
-      }).filter(Boolean))].join(" / ")} delivery reminder: ${report.orders.join(", ")}`,
+      subject,
       body: group.members.map(m => `Order ${m.orderType}/${m.orderNumber}\n${prepared.messages.get(m.eventId)!.textBody}`).join("\n\n"),
     }); };
     if (!preflight.send) { reports.push({ ...report, outcome: "previewed", rendered: await render(), attemptId: null, groupId: null }); continue; }

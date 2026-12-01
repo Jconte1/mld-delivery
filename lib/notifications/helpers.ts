@@ -479,7 +479,7 @@ export function renderDeliveryReminderMessage(params: {
 }) {
   const summarySentence = renderDeliveryReminderSummarySentence(params);
 
-  return `MLD: Order ${params.orderNumber}: ${summarySentence}`;
+  return `MLD: Order ${params.orderNumber}:\n\n${summarySentence}`;
 }
 
 export function renderDeliveryReminderSummarySentence(params: {

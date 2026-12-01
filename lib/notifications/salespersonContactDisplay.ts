@@ -97,10 +97,20 @@ export function renderSalespersonContactText(contact: SalespersonContactInput | 
   return display ? `Questions? Contact ${display.targetText}.` : "Questions? Contact your MLD salesperson.";
 }
 
+const SMS_OPT_OUT_FOOTER = "Reply STOP to opt out.";
+
+function withoutSmsOptOutFooter(body: string) {
+  const content = body.trim();
+  return content.endsWith(SMS_OPT_OUT_FOOTER)
+    ? content.slice(0, -SMS_OPT_OUT_FOOTER.length).trimEnd() : content;
+}
+
 export function appendSalespersonSmsContact(body: string, contactText: string) {
-  const optOut = "Reply STOP to opt out.";
-  const content = body.trim().endsWith(optOut) ? body.trim().slice(0, -optOut.length).trimEnd() : body.trim();
-  return `${content}\n\n${contactText}\n\n${optOut}`;
+  return `${withoutSmsOptOutFooter(body)}\n\n${contactText}\n\n${SMS_OPT_OUT_FOOTER}`;
+}
+
+export function renderGroupedIntervalSms(bodies: string[], contactText: string) {
+  return appendSalespersonSmsContact(bodies.map(withoutSmsOptOutFooter).join("\n\n"), contactText);
 }
 
 export function renderGroupedSalespersonContactText(orders: Array<{
@@ -113,5 +123,5 @@ export function renderGroupedSalespersonContactText(orders: Array<{
     groups.set(text, [...(groups.get(text) ?? []), order.orderNumber]);
   }
   if (groups.size === 1) return groups.keys().next().value!;
-  return [...groups].map(([text, numbers]) => `Order ${numbers.join(", ")}: ${text}`).join("\n");
+  return [...groups].map(([text, numbers]) => `Order ${numbers.join(", ")}: ${text}`).join("\n\n");
 }

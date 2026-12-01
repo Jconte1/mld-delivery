@@ -12,6 +12,7 @@
 - Recovery checks up to 25 due correction actions per worker pass, not contacts or historical Twilio records. It polls existing queue jobs and uses bounded retry/backoff for failed corrections.
 - Stable action identity allows an enqueue timeout to reuse the queue operation rather than blindly creating a duplicate. A new confirmed ERP mismatch can create another action after a prior correction completes.
 - Queue success alone is insufficient: the business result and exact read-back SMS attribute must match the intended value. Failures and superseded actions appear in the daily recap.
+- Contact writebacks always enqueue live requests without a `dryRun` field. The obsolete `DELIVERY_CONTACT_OPT_IN_WRITEBACK_DRY_RUN` env variable is ignored and can be deleted. Explicit legacy `dryRun: true` requests are rejected before enqueue; legacy false is discarded. Historical dry-run results remain classified for old actions. Interval worker `--dry-run` behavior is unchanged.
 
 ## Deployment order
 

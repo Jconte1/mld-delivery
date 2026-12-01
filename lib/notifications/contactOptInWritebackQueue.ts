@@ -1,7 +1,5 @@
 export const CONTACT_OPT_IN_WRITEBACK_ROUTE =
   "/api/erp/jobs/delivery/contact-opt-in-attributes";
-export const DELIVERY_CONTACT_OPT_IN_WRITEBACK_DRY_RUN_ENV =
-  "DELIVERY_CONTACT_OPT_IN_WRITEBACK_DRY_RUN";
 const DEFAULT_ENQUEUE_TIMEOUT_MS = 5_000;
 
 type QueueFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
@@ -13,7 +11,6 @@ export type ContactOptInWritebackPayload = {
   phoneCallOptIn?: false;
   source: string;
   reason: string;
-  dryRun: boolean;
   smsConsent?: { eventId: string; actionId: string; phone: string; occurredAt: string };
 };
 
@@ -24,7 +21,6 @@ export type EnqueueContactOptInWritebackParams = {
   phoneCallOptIn?: false;
   source: string;
   reason: string;
-  dryRun?: boolean;
   smsConsent?: ContactOptInWritebackPayload["smsConsent"];
 };
 
@@ -77,17 +73,13 @@ function falseOnly(value: false | undefined, key: string) {
   return false as const;
 }
 
-function shouldDryRunContactOptInWriteback() {
-  const dryRunOverride = process.env[DELIVERY_CONTACT_OPT_IN_WRITEBACK_DRY_RUN_ENV]
-    ?.trim()
-    .toLowerCase();
-
-  return dryRunOverride === "true";
-}
-
 export function buildContactOptInWritebackPayload(
   params: EnqueueContactOptInWritebackParams
 ): ContactOptInWritebackPayload {
+  const legacyDryRun = (params as EnqueueContactOptInWritebackParams & { dryRun?: unknown }).dryRun;
+  if (legacyDryRun !== undefined && legacyDryRun !== false) {
+    throw new Error("Contact opt-in writeback dryRun is no longer supported; preview requests cannot enqueue live writes");
+  }
   const contactId = clean(params.contactId);
   const source = clean(params.source);
   const reason = clean(params.reason);
@@ -99,7 +91,6 @@ export function buildContactOptInWritebackPayload(
     contactId,
     source,
     reason,
-    dryRun: params.dryRun ?? shouldDryRunContactOptInWriteback(),
   };
 
   if (params.smsOptIn === true && (!params.smsConsent || params.source !== "twilio_start")) {
@@ -127,10 +118,10 @@ export async function enqueueContactOptInWriteback(
   params: EnqueueContactOptInWritebackParams,
   options: EnqueueContactOptInWritebackOptions = {}
 ): Promise<EnqueueContactOptInWritebackResult> {
+  const payload = buildContactOptInWritebackPayload(params);
   const baseUrl = normalizeBaseUrl(requiredConfig("MLD_QUEUE_BASE_URL", options.baseUrl));
   const token = requiredConfig("MLD_QUEUE_TOKEN", options.token);
   const fetchImpl = options.fetchImpl ?? fetch;
-  const payload = buildContactOptInWritebackPayload(params);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), enqueueTimeoutMs(options.timeoutMs));
 

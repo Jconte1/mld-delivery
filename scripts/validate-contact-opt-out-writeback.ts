@@ -1,3 +1,4 @@
+import strictAssert from "node:assert/strict";
 import {
   ContactOptInWritebackChannel,
   ContactOptInWritebackStatus,
@@ -8,6 +9,7 @@ import {
 } from "@/lib/notifications/contactOptInWritebackActions";
 import {
   buildContactOptInWritebackPayload,
+  enqueueContactOptInWriteback,
   type EnqueueContactOptInWritebackParams,
   type EnqueueContactOptInWritebackResult,
 } from "@/lib/notifications/contactOptInWritebackQueue";
@@ -64,10 +66,10 @@ function createFakeEnqueue(options: { fail?: boolean } = {}) {
     params: EnqueueContactOptInWritebackParams
   ): Promise<EnqueueContactOptInWritebackResult> => {
     if (options.fail) throw new Error("synthetic queue failure");
-    const payload = buildContactOptInWritebackPayload({ ...params, dryRun: true });
+    const payload = buildContactOptInWritebackPayload(params);
     payloads.push(payload);
     return {
-      jobId: `dry-run-contact-opt-in-${String(payloads.length).padStart(3, "0")}`,
+      jobId: `mock-contact-opt-in-${String(payloads.length).padStart(3, "0")}`,
       payload,
     };
   };
@@ -146,7 +148,50 @@ function payloadsContainNoTrueValues(payloads: unknown[]) {
   );
 }
 
+async function validateLiveContactWritebackPayloads() {
+  const envName = "DELIVERY_CONTACT_OPT_IN_WRITEBACK_DRY_RUN";
+  const oldEnv = process.env[envName];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("Unexpected live provider/ERP/network call"); };
+  let fetchCalls = 0;
+  const base = { contactId: "mock-contact", source: "twilio_stop", reason: "mocked consent" };
+  const options = { baseUrl: "https://queue.invalid", token: "mock-token",
+    fetchImpl: async (url: string | URL, init?: RequestInit) => {
+      fetchCalls++;
+      strictAssert.equal(String(url), "https://queue.invalid/api/erp/jobs/delivery/contact-opt-in-attributes");
+      strictAssert.equal(Object.hasOwn(JSON.parse(String(init?.body)), "dryRun"), false);
+      return new Response(JSON.stringify({ jobId: "mock-live-consent" }), { status: 202 });
+    } };
+  try {
+    for (const env of [undefined, "true", "false"]) {
+      if (env === undefined) delete process.env[envName]; else process.env[envName] = env;
+      for (const target of [
+        { smsOptIn: false as const }, { emailOptIn: false as const }, { phoneCallOptIn: false as const },
+        { smsOptIn: true, source: "twilio_start", smsConsent: { eventId: "mock-start", actionId: "mock-action",
+          phone: "+13035551234", occurredAt: "2026-12-01T10:00:00.000Z" } },
+      ]) {
+        const payload = buildContactOptInWritebackPayload({ ...base, ...target });
+        strictAssert.equal(Object.hasOwn(payload, "dryRun"), false, "old env cannot select preview");
+        const queued = await enqueueContactOptInWriteback({ ...base, ...target }, options);
+        strictAssert.equal(queued.jobId, "mock-live-consent");
+        strictAssert.equal(Object.hasOwn(queued.payload, "dryRun"), false);
+      }
+    }
+    const legacyFalse = { ...base, smsOptIn: false as const, dryRun: false };
+    strictAssert.equal(Object.hasOwn(buildContactOptInWritebackPayload(legacyFalse), "dryRun"), false);
+    const legacyTrue = { ...base, smsOptIn: false as const, dryRun: true };
+    strictAssert.throws(() => buildContactOptInWritebackPayload(legacyTrue), /dryRun.*no longer supported/);
+    const before = fetchCalls;
+    await strictAssert.rejects(enqueueContactOptInWriteback(legacyTrue, options), /dryRun.*no longer supported/);
+    strictAssert.equal(fetchCalls, before, "legacy preview must fail before enqueue");
+  } finally {
+    if (oldEnv === undefined) delete process.env[envName]; else process.env[envName] = oldEnv;
+    globalThis.fetch = oldFetch;
+  }
+}
+
 async function main() {
+  await validateLiveContactWritebackPayloads();
   const failures: string[] = [];
 
   const phoneOnly = selectNotificationChannel({
@@ -194,7 +239,7 @@ async function main() {
   });
   assert(smsRepair.channel.selectedChannel === null, "SMS opted-out phone is not selected", failures);
   assert(smsOptedOut.contacts[0].smsOptIn === false, "SMS opted-out contact is repaired false locally", failures);
-  assert(smsRepair.smsWritebacksQueued === 1, "SMS false writeback is queued dry-run", failures);
+  assert(smsRepair.smsWritebacksQueued === 1, "SMS false writeback is queued through mock", failures);
 
   const emailOptedOut = createFakeClient([
     {
@@ -216,7 +261,7 @@ async function main() {
   });
   assert(emailRepair.channel.selectedChannel === null, "email opted-out address is not selected", failures);
   assert(emailOptedOut.contacts[0].emailOptIn === false, "email opted-out contact is repaired false locally", failures);
-  assert(emailRepair.emailWritebacksQueued === 1, "email false writeback is queued dry-run", failures);
+  assert(emailRepair.emailWritebacksQueued === 1, "email false writeback is queued through mock", failures);
 
   const smsFallback = createFakeClient([
     {
@@ -405,7 +450,7 @@ async function main() {
     ...globalEmailQueue.payloads,
     ...repeatQueue.payloads,
   ];
-  assert(allPayloads.every((payload) => payload.dryRun === true), "all synthetic writeback payloads are dry-run", failures);
+  assert(allPayloads.every((payload) => !Object.hasOwn(payload, "dryRun")), "synthetic writeback payloads omit dryRun", failures);
   assert(payloadsContainNoTrueValues(allPayloads), "synthetic writeback payloads contain no true values", failures);
   assert(!JSON.stringify(allPayloads).includes("DoNotEmail"), "synthetic writeback payloads do not include DoNotEmail", failures);
 
@@ -426,6 +471,9 @@ async function main() {
         deliveryDatesModified: false,
         orderLinesModified: false,
         scenarios: {
+          obsoleteContactDryRunEnvIgnored: true,
+          legacyPreviewRejectedBeforeEnqueue: true,
+          liveContactWritebackPayloadOmitsDryRun: true,
           phoneCallOnlyNoAutomatedNotification: true,
           smsTrueNoOptOutWouldReachDryRunGate: true,
           smsTrueOptOutBlocksRepairsAndQueues: true,

@@ -107,7 +107,6 @@ function run() {
   reportOptionalDefault("DELIVERY_CONFIRMATION_WRITEBACK_DRY_RUN", "live writeback unless explicitly true");
   reportOptionalDefault("DELIVERY_REQUESTED_DATE_WRITEBACK_DRY_RUN", "live requested-date writeback unless explicitly true");
   reportOptionalDefault("DELIVERY_TEN_DAY_CONFIRMATION_WRITEBACK_DRY_RUN", "live 10-day confirmation writeback unless explicitly true");
-  reportOptionalDefault("DELIVERY_CONTACT_OPT_IN_WRITEBACK_DRY_RUN", "live contact opt-in writeback unless explicitly true");
   reportOptionalDefault("DELIVERY_PREPAYMENT_HOLD_DRY_RUN", "live hold unless explicitly true");
   reportOptionalDefault("DELIVERY_NOTIFICATION_WORKER_INTERVAL_MS", "60000");
 

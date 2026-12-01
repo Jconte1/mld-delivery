@@ -41,6 +41,7 @@ import {
 import { dateFromKey, dateKey } from "@/lib/notifications/helpers";
 import { normalizeSmsPhoneForOptOut } from "@/lib/notifications/notificationAddressNormalization";
 import { prisma } from "@/lib/prisma";
+import { recordSmsConsentSignal, supportsSmsConsentSync } from "./smsConsentSync";
 import type { TwilioFormPayload } from "@/lib/notifications/twilioWebhook";
 import { groupCustomerInclude, respondToNotificationGroup, type CustomerResponsePorts } from "./deliveryNotificationGroupCustomer";
 import { saveDeliveryDateChangeResponse } from "./deliveryDateChangeNotifications";
@@ -179,6 +180,7 @@ async function findExistingProcessedInboundMessage(
       notificationEventId: true,
       responseMessage: true,
       processedAt: true,
+      receivedAt: true,
     },
   });
 }
@@ -871,10 +873,12 @@ export async function handleTwilioInboundSms(params: {
   const toPhone = normalizePhoneToE164(payloadValue(params.payload, ["To"]));
   const body = payloadValue(params.payload, ["Body"]) ?? "";
   const normalizedBody = normalizeDeliverySmsBody(body);
-  const parsedIntent = parseDeliverySmsReplyIntent(body);
+  const providerIntent = payloadValue(params.payload, ["OptOutType"])?.trim().toUpperCase();
+  const parsedIntent = providerIntent === "STOP" || providerIntent === "START" || providerIntent === "HELP"
+    ? providerIntent : parseDeliverySmsReplyIntent(body);
 
   const existing = await findExistingProcessedInboundMessage(client, messageSid);
-  if (existing?.processedAt) {
+  if (existing?.processedAt && !(existing.matchStatus === "ERROR" && (parsedIntent === "STOP" || parsedIntent === "START"))) {
     return result({
       inboundMessageId: existing.id,
       messageSid,
@@ -915,6 +919,21 @@ export async function handleTwilioInboundSms(params: {
         parsedIntent,
         matchStatus: "UNMATCHED",
       });
+    }
+
+    if ((parsedIntent === "STOP" || parsedIntent === "START") && supportsSmsConsentSync(client)) {
+      if (!messageSid) throw new Error("sms_consent_message_sid_required");
+      if (parsedIntent === "START" && providerIntent !== "START" && !["START", "UNSTOP"].includes(normalizedBody)) {
+        throw new Error("sms_consent_start_not_verified_by_twilio_or_standard_keyword");
+      }
+      const consent = await recordSmsConsentSignal({ client, phone: fromPhone, optedIn: parsedIntent === "START",
+        source: parsedIntent === "START" ? "twilio_start" : "twilio_stop", eventKey: `inbound:${messageSid}`,
+        occurredAt: existing?.receivedAt ?? now, now });
+      const responseMessage = providerIntent ? null : parsedIntent === "START" ? getSmsOptInMessage() : null;
+      const matchStatus = parsedIntent === "START" ? "OPTED_IN" : "OPTED_OUT";
+      await finishInboundMessage({ client, id: inbound.id, parsedIntent, matchStatus, responseMessage, now });
+      return result({ inboundMessageId: inbound.id, messageSid, parsedIntent, matchStatus, responseMessage,
+        optOutContactsMatched: consent.contactsMatched, optOutContactsUpdated: consent.contactsMatched });
     }
 
     if (parsedIntent === "STOP") {
@@ -967,7 +986,7 @@ export async function handleTwilioInboundSms(params: {
     }
 
     if (parsedIntent === "HELP") {
-      const responseMessage = getSmsHelpMessage();
+      const responseMessage = providerIntent ? null : getSmsHelpMessage();
       await finishInboundMessage({
         client,
         id: inbound.id,

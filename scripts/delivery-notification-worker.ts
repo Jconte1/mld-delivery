@@ -19,6 +19,7 @@ import {
   runScheduledOrderThankYou,
 } from "../lib/notifications/orderThankYou";
 import { dispatchDeliveryDateChangeNotifications } from "../lib/notifications/deliveryDateChangeNotifications";
+import { reconcileSmsConsentWritebacks } from "../lib/notifications/smsConsentSync";
 import { addDays, dateKey } from "../lib/notifications/helpers";
 import {
   normalizeDeliveryOrderScope,
@@ -493,6 +494,18 @@ async function main() {
       }
     }
     const now = new Date();
+    if (!options.dryRun) {
+      try {
+        const scopedOrder = noteScope ? await prisma.order.findFirst({ where: noteScope,
+          select: { contactId: true, deliveryContactId: true } }) : null;
+        const contactIds = noteScope ? [scopedOrder?.contactId, scopedOrder?.deliveryContactId]
+          .filter((id): id is string => Boolean(id)) : undefined;
+        const consent = await reconcileSmsConsentWritebacks({ now, contactIds });
+        if (consent.checked) log(consent.failed ? "error" : "info", "delivery_sms_consent_writebacks", consent);
+      } catch (error) {
+        log("error", "delivery_sms_consent_writebacks_failed", { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     if (!options.dryRun) {
       try {
         const alerts = await dispatchDeliveryDateChangeNotifications({ orderScope: noteScope });

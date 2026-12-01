@@ -4,6 +4,8 @@ import { normalizeEmailForOptOut, normalizeSmsPhoneForOptOut } from "@/lib/notif
 import type { ActiveNotificationOptOutAddresses } from "@/lib/notifications/notificationOptOutLookup";
 import { DeliveryNotificationProviderError, type DeliveryNotificationProvider, type DeliveryNotificationProviderResult } from "@/lib/notifications/deliveryNotificationProviders";
 import { renderOrderComplete } from "@/lib/notifications/orderCompleteTemplates";
+import type { PrismaClient } from "@/lib/generated/prisma/client";
+import { recordTwilioSmsOptOutFailure, supportsSmsConsentSync } from "./smsConsentSync";
 
 export const ORDER_COMPLETE_DISCOVERY_BLOCKER = "order_complete_discovery_unproven: queue needs a fully paginated completed-order source with an authoritative completion timestamp";
 export const ORDER_COMPLETE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -41,6 +43,7 @@ export type OrderCompleteStore = {
   review(attemptId: string, receipt: OrderCompleteReceipt | null, reason: string): Promise<void>;
 };
 export type OrderCompleteDependencies = {
+  client?: PrismaClient;
   discover(window: OrderCompleteWindow): Promise<OrderCompleteDiscovery>;
   erp: {
     fetchDeliverySalesOrderByOrderNumber(number: string, type: string): Promise<unknown[]>;
@@ -151,11 +154,29 @@ export async function runOrderComplete(
       if (!claimed) { results.push({ ...identity, outcome: "deduped" }); continue; }
       let providerResult: DeliveryNotificationProviderResult;
       try {
+        if (selected.selectedChannel === "SMS") {
+          const freshOptOuts = await deps.loadOptOuts();
+          if (!Array.isArray(freshOptOuts?.activeSmsOptOutPhones)) throw new Error("opt_out_lookup_unavailable");
+          if (freshOptOuts.activeSmsOptOutPhones.some(phone => normalizeSmsPhoneForOptOut(phone) === normalizeSmsPhoneForOptOut(recipient))) {
+            throw new Error("sms_recipient_opted_out_before_send");
+          }
+        }
         assertFresh(started, deps.clock());
         providerResult = selected.selectedChannel === "SMS"
           ? await deps.provider.sendSms({ to: recipient, body: rendered.textBody, statusCallbackUrl })
           : await deps.provider.sendEmail({ to: recipient, ...rendered });
       } catch (error) {
+        if (selected.selectedChannel === "SMS" && error instanceof DeliveryNotificationProviderError &&
+            error.provider === "twilio" && deps.client && supportsSmsConsentSync(deps.client)) {
+          try {
+            const attempt = await deps.client.orderCompleteAttempt.findUniqueOrThrow({ where: { id: claimed.attemptId } });
+            await recordTwilioSmsOptOutFailure({ client: deps.client, phone: recipient, providerCode: error.providerCode,
+              eventKey: `failure:${claimed.attemptId}`, occurredAt: attempt.createdAt, now: deps.clock() });
+          } catch (syncError) {
+            console.error(JSON.stringify({ message: "sms_consent_sync_failed", attemptId: claimed.attemptId,
+              providerCode: error.providerCode, errorName: syncError instanceof Error ? syncError.name : "UnknownError" }));
+          }
+        }
         const details = error instanceof DeliveryNotificationProviderError ? receipt(error) : null;
         await deps.store.review(claimed.attemptId, details, "provider_outcome_unknown_no_retry");
         results.push({ ...identity, outcome: "review", reason: "provider_outcome_unknown_no_retry" }); continue;

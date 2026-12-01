@@ -19,6 +19,7 @@ import {
 import { syncOrderDeliveryGroups } from "@/lib/erp/syncOrderDeliveryGroups";
 import { persistOrderReadiness } from "@/lib/delivery-readiness/orderLineReadiness";
 import { prisma } from "@/lib/prisma";
+import { observeImportedSmsConsent } from "../notifications/smsConsentSync";
 import { explicitDeliveryOrders, assertExplicitDeliveryOrders } from "../notifications/explicitDeliveryRun";
 
 export type ImportSalesOrdersResult = {
@@ -1274,11 +1275,12 @@ export async function importSalesOrdersForLineRequestedOn(
             deltas.deliveryGroupLinesExcludedMissingDeliveryGroup +=
               deliveryGroupLineSync.excludedMissingDeliveryGroupLines;
 
-            return { orderId: order.id, deltas, errors };
+            return { orderId: order.id, contactIds: [contactId, deliveryContactId].filter((id): id is string => Boolean(id)), deltas, errors };
           },
           { timeout: transactionTimeoutMs }
         );
 
+        await observeImportedSmsConsent(prisma, transactionResult.contactIds);
         await persistOrderReadiness(transactionResult.orderId);
 
         addDeltas(result, transactionResult.deltas);

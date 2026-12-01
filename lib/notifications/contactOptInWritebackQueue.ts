@@ -8,22 +8,24 @@ type QueueFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
 
 export type ContactOptInWritebackPayload = {
   contactId: string;
-  smsOptIn?: false;
+  smsOptIn?: boolean;
   emailOptIn?: false;
   phoneCallOptIn?: false;
   source: string;
   reason: string;
   dryRun: boolean;
+  smsConsent?: { eventId: string; actionId: string; phone: string; occurredAt: string };
 };
 
 export type EnqueueContactOptInWritebackParams = {
   contactId: string;
-  smsOptIn?: false;
+  smsOptIn?: boolean;
   emailOptIn?: false;
   phoneCallOptIn?: false;
   source: string;
   reason: string;
   dryRun?: boolean;
+  smsConsent?: ContactOptInWritebackPayload["smsConsent"];
 };
 
 export type EnqueueContactOptInWritebackOptions = {
@@ -100,15 +102,18 @@ export function buildContactOptInWritebackPayload(
     dryRun: params.dryRun ?? shouldDryRunContactOptInWriteback(),
   };
 
-  const smsOptIn = falseOnly(params.smsOptIn, "smsOptIn");
-  if (smsOptIn === false) payload.smsOptIn = false;
+  if (params.smsOptIn === true && (!params.smsConsent || params.source !== "twilio_start")) {
+    throw new Error("SMS opt-in requires a recorded Twilio START consent event");
+  }
+  if (params.smsOptIn !== undefined) payload.smsOptIn = params.smsOptIn;
+  if (params.smsConsent) payload.smsConsent = params.smsConsent;
   const emailOptIn = falseOnly(params.emailOptIn, "emailOptIn");
   if (emailOptIn === false) payload.emailOptIn = false;
   const phoneCallOptIn = falseOnly(params.phoneCallOptIn, "phoneCallOptIn");
   if (phoneCallOptIn === false) payload.phoneCallOptIn = false;
 
   if (
-    payload.smsOptIn !== false &&
+    payload.smsOptIn === undefined &&
     payload.emailOptIn !== false &&
     payload.phoneCallOptIn !== false
   ) {

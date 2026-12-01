@@ -2,6 +2,7 @@ import type { PrismaClient } from "../generated/prisma/client";
 import { normalizeSmsPhoneForOptOut } from "./notificationAddressNormalization";
 import { reconcileDeliveryNotificationGroupAttempt } from "./deliveryNotificationGroupStore";
 import type { TwilioFormPayload } from "./twilioWebhook";
+import { recordTwilioSmsOptOutFailure, supportsSmsConsentSync } from "./smsConsentSync";
 
 // Called only after the HTTP handler validates the Twilio signature, including query parameters.
 export async function handleTwilioGroupMessageStatus(params: {
@@ -35,6 +36,11 @@ export async function handleTwilioGroupMessageStatus(params: {
     errorMessage: payload.ErrorMessage?.slice(0, 1024) ?? null, rawPayload: payload,
   } });
   if (callback.processedAt) return { matchStatus: "DUPLICATE", groupAttemptId };
+  if (["FAILED", "UNDELIVERED"].includes(status) && supportsSmsConsentSync(client)) {
+    await recordTwilioSmsOptOutFailure({ client, phone: attempt.recipient,
+      providerCode: payload.ErrorCode?.trim(), eventKey: `failure:${attempt.id}`,
+      occurredAt: attempt.createdAt });
+  }
   // If reconciliation fails, leave the durable callback unprocessed so Twilio can retry.
   await reconcileDeliveryNotificationGroupAttempt(client, { attemptId: groupAttemptId, provider: "twilio",
     externalMessageId: sid, rawStatus: status, errorMessage: payload.ErrorMessage });

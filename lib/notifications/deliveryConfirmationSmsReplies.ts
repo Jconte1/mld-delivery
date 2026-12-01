@@ -15,6 +15,8 @@ export const DELIVERY_SMS_STOP_RESPONSES = new Set([
   "CANCEL",
   "END",
   "QUIT",
+  "REVOKE",
+  "OPTOUT",
 ]);
 export const DELIVERY_SMS_START_RESPONSES = new Set(["START", "UNSTOP", "YESSTART"]);
 

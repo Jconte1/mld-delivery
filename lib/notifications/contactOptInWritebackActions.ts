@@ -20,6 +20,7 @@ import {
   normalizeSmsPhoneForOptOut,
 } from "@/lib/notifications/notificationAddressNormalization";
 import { prisma } from "@/lib/prisma";
+import { observeSmsOptOutMismatch, supportsSmsConsentSync } from "./smsConsentSync";
 
 export const CONTACT_OPT_IN_TARGET_FIELD = {
   smsOptIn: "Contact.AttributeCONTEXT",
@@ -613,7 +614,10 @@ export async function selectNotificationChannelWithOptOutRepair(params: {
     }
 
     const writebacks = [];
-    for (const contactId of matchingContactIds) {
+    if (supportsSmsConsentSync(params.client) && !params.dispatchOptions?.disabled) {
+      await observeSmsOptOutMismatch({ client: params.client, phone: optedOutPhone, contactIds: matchingContactIds });
+    }
+    for (const contactId of supportsSmsConsentSync(params.client) ? [] : matchingContactIds) {
       writebacks.push(
         await safeRecordAndEnqueueContactOptInWriteback({
           client: params.client,

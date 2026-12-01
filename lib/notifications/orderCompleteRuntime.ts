@@ -7,6 +7,7 @@ import { createOrderCompleteStore } from "./orderCompleteStore";
 // Not wired until discovery's ERP completion timestamp and pagination are proven.
 export function createOrderCompleteDependencies(discover: OrderCompleteDependencies["discover"]): OrderCompleteDependencies {
   return {
+    client: prisma,
     discover,
     erp: new QueueErpClient(),
     store: createOrderCompleteStore(prisma),

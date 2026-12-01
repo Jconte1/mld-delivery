@@ -36,6 +36,7 @@ import {
   renderWillCallThankYou,
 } from "@/lib/notifications/orderThankYouTemplates";
 import { prisma } from "@/lib/prisma";
+import { observeImportedSmsConsent, recordTwilioSmsOptOutFailure, supportsSmsConsentSync } from "./smsConsentSync";
 
 const ACTIVE_STATUSES = new Set(
   DEFAULT_ALLOWED_STATUSES
@@ -226,7 +227,7 @@ function localOptOutSnapshot(contact: {
 
 async function upsertFreshContact(contactId: string, contact: unknown, now: Date) {
   const data = freshContactData(contact);
-  return prisma.contact.upsert({
+  const saved = await prisma.contact.upsert({
     where: { contactId },
     create: {
       contactId,
@@ -245,6 +246,10 @@ async function upsertFreshContact(contactId: string, contact: unknown, now: Date
       emailOptOuts: { where: { isActive: true }, select: { email: true } },
     },
   });
+  if (supportsSmsConsentSync(prisma)) {
+    await observeImportedSmsConsent(prisma, [contactId]);
+  }
+  return saved;
 }
 
 function freshContactData(contact: unknown) {
@@ -606,6 +611,12 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
       });
       summary.attemptsCreated += 1;
       try {
+        if (channel === NotificationChannel.SMS) {
+          const freshOptOuts = await loadActiveNotificationOptOutAddresses(prisma);
+          if (freshOptOuts.activeSmsOptOutPhones.some(phone => normalizeSmsPhoneForOptOut(phone) === normalizeSmsPhoneForOptOut(recipient))) {
+            throw new Error("sms_recipient_opted_out_before_send");
+          }
+        }
         const result = channel === NotificationChannel.SMS
           ? await provider.sendSms({ to: recipient, body: rendered.textBody, statusCallbackUrl: buildTwilioStatusCallbackUrl() })
           : await provider.sendEmail({ to: recipient, subject: rendered.subject, textBody: messageTextBody, htmlBody: rendered.htmlBody });
@@ -638,6 +649,15 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
         summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber, outcome: "submitted", classification, selectedChannel: channel, eventId: event.id, attemptId: attempt.id, provider: result.provider, externalMessageIdPresent: Boolean(result.externalMessageId) });
       } catch (error) {
         const providerError = error instanceof DeliveryNotificationProviderError ? error : null;
+        if (channel === NotificationChannel.SMS && providerError?.provider === "twilio" && supportsSmsConsentSync(prisma)) {
+          try {
+            await recordTwilioSmsOptOutFailure({ client: prisma, phone: recipient, providerCode: providerError.providerCode,
+              eventKey: `failure:${attempt.id}`, occurredAt: attempt.createdAt });
+          } catch (syncError) {
+            console.error(JSON.stringify({ message: "sms_consent_sync_failed", attemptId: attempt.id,
+              providerCode: providerError.providerCode, errorName: syncError instanceof Error ? syncError.name : "UnknownError" }));
+          }
+        }
         const message = cleanError(error);
         await prisma.$transaction([
           prisma.orderThankYouAttempt.update({

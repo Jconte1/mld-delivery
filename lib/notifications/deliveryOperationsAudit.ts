@@ -8,11 +8,11 @@ const list = (value: unknown): AuditRecord[] => Array.isArray(value) ? value.map
 const str = (value: unknown) => value == null ? "" : value instanceof Date ? value.toISOString() : String(value);
 const time = (value: unknown) => value ? new Date(str(value)).getTime() : NaN;
 const order = (row: AuditRecord) => [row.orderType, row.orderNumber].filter(Boolean).join(" ");
-const terminalSuccess = new Set(["written", "already_true", "already_false", "succeeded", "skipped_existing_value"]);
+const terminalSuccess = new Set(["written", "already_true", "already_false", "already_current", "succeeded", "skipped_existing_value"]);
 export function writebackState(value: unknown) {
   const status = str(value).toLowerCase();
   if (terminalSuccess.has(status)) return "Succeeded; verify ERP evidence";
-  if (["not_cleared", "awaiting_notification", "dry_run", "skipped", "not_queued"].includes(status)) return "Withheld / not attempted";
+  if (["not_cleared", "awaiting_notification", "dry_run", "skipped", "superseded", "not_queued"].includes(status)) return "Withheld / not attempted";
   if (["pending", "queued", "processing", "running", ""].includes(status)) return "Pending";
   return "Needs attention";
 }
@@ -186,7 +186,8 @@ export function buildOperationsAudit(input: OperationsAuditInput) {
     const queueResult = job?.result ?? result;
     const queueState = job?.status;
     const businessStatus = auditObject(queueResult).status;
-    const resolvedStatus = queueState === "failed" ? "queue_failed" : ["queued", "processing"].includes(str(queueState)) ? queueState : businessStatus ?? status;
+    const supersededConsent = row.smsConsentEventId && row.errorMessage === "superseded_by_newer_sms_consent";
+    const resolvedStatus = supersededConsent ? "superseded" : queueState === "failed" ? "queue_failed" : ["queued", "processing"].includes(str(queueState)) ? queueState : businessStatus ?? status;
     const state = writebackState(resolvedStatus);
     const verification = erpVerification(queueResult);
     const resultObject = auditObject(queueResult);
@@ -238,7 +239,8 @@ export function buildOperationsAudit(input: OperationsAuditInput) {
   for (const row of input.tenDay) addWriteback(row, `${str(row.sourceInterval).replace("DAY_", "")} ONEWEEKCON`, "ONEWEEKCON=true",
     row.acumaticaWritebackJobId, row.acumaticaWritebackStatus, null, row.acumaticaWritebackError, row.updatedAt);
   for (const row of input.holds) addWriteback(row, "8 hold", "Hold=true", row.queueJobId, row.status, row.acumaticaResponseSummary, row.errorMessage, row.completedAt ?? row.updatedAt);
-  for (const row of input.contacts) addWriteback(row, "Contact opt-out", `${str(row.targetField)}=${str(row.targetValue)} (logical value)`, row.queueJobId, row.status, row.resultSummary, row.errorMessage, row.completedAt ?? row.updatedAt);
+  for (const row of input.contacts) addWriteback(row, row.smsConsentEventId ? "SMS consent correction" : "Contact opt-out",
+    `${str(row.targetField)}=${str(row.targetValue)} (logical value)`, row.queueJobId, row.status, row.resultSummary, row.errorMessage, row.completedAt ?? row.updatedAt);
   for (const row of input.thankYou) {
     for (const attempt of list(row.attempts)) {
       if (!within(attempt.createdAt) && !within(attempt.updatedAt) && !within(attempt.sentAt) && !["CREATED", "FAILED", "SUBMITTED"].includes(str(attempt.status))) continue;

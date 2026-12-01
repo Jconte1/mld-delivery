@@ -1,4 +1,5 @@
 import { currentCustomerPaymentAmount } from "./customerPaymentPresentation";
+import { recordTwilioSmsOptOutFailure, supportsSmsConsentSync } from "./smsConsentSync";
 import { assertExplicitDeliveryGroup, assertExplicitDeliveryOrders } from "./explicitDeliveryRun";
 import { paymentLifecycleBlockReason, paymentIsCleared } from "./paymentLifecycleEligibility";
 import {
@@ -1229,6 +1230,7 @@ async function createAttempt(params: {
     select: {
       id: true,
       attemptNumber: true,
+      createdAt: true,
     },
   });
 }
@@ -1329,6 +1331,8 @@ async function markEventSkipped(params: {
 }
 
 async function callProvider(params: {
+  client: typeof prisma;
+  attempt: { id: string; createdAt: Date };
   provider: DeliveryNotificationProvider;
   channel: HelperNotificationChannel;
   recipient: string;
@@ -1336,11 +1340,29 @@ async function callProvider(params: {
   env: NodeJS.ProcessEnv;
 }) {
   if (params.channel === "SMS") {
-    return params.provider.sendSms({
-      to: params.recipient,
-      body: params.rendered.textBody,
-      statusCallbackUrl: buildTwilioStatusCallbackUrl(params.env),
-    });
+    const optOuts = await loadActiveNotificationOptOutAddresses(params.client);
+    if (optOuts.activeSmsOptOutPhones.some(phone => normalizeSmsPhoneForOptOut(phone) === normalizeSmsPhoneForOptOut(params.recipient))) {
+      throw new Error("sms_recipient_opted_out_before_send");
+    }
+    try {
+      return await params.provider.sendSms({
+        to: params.recipient,
+        body: params.rendered.textBody,
+        statusCallbackUrl: buildTwilioStatusCallbackUrl(params.env),
+      });
+    } catch (error) {
+      if (error instanceof DeliveryNotificationProviderError && error.provider === "twilio" && supportsSmsConsentSync(params.client)) {
+        try {
+          await recordTwilioSmsOptOutFailure({ client: params.client, phone: params.recipient,
+            providerCode: error.providerCode, eventKey: `failure:${params.attempt.id}`,
+            occurredAt: params.attempt.createdAt });
+        } catch (syncError) {
+          console.error(JSON.stringify({ message: "sms_consent_sync_failed", attemptId: params.attempt.id,
+            providerCode: error.providerCode, errorName: syncError instanceof Error ? syncError.name : "UnknownError" }));
+        }
+      }
+      throw error;
+    }
   }
 
   return params.provider.sendEmail({
@@ -1775,6 +1797,8 @@ async function dispatchOne(params: {
 
   try {
     const result = await callProvider({
+      client: params.client,
+      attempt,
       provider: params.provider,
       channel: dispatchSelected.selectedChannel,
       recipient: dispatchRecipient.finalRecipient,
@@ -1864,6 +1888,8 @@ async function dispatchOne(params: {
       });
       try {
         const fallbackResult = await callProvider({
+          client: params.client,
+          attempt: fallbackAttempt,
           provider: params.provider,
           channel: "EMAIL",
           recipient: fallbackRecipient.finalRecipient,
@@ -2041,6 +2067,7 @@ export async function dispatchGroupedDeliveryNotifications(options: DispatchDeli
         fallbackAttemptId: result.fallbackAttemptId, groupId: null });
       continue;
     }
+    let rejectedAttemptId: string | null = null;
     const result = await executeClaimedGroupSend({
       revalidate: async () => {
         if (["DAY_30", "DAY_14", "DAY_12", "DAY_10", "DAY_8"].includes(first.interval)) {
@@ -2070,13 +2097,44 @@ export async function dispatchGroupedDeliveryNotifications(options: DispatchDeli
         if (first.channel === "EMAIL") return provider.sendEmail({ to: first.recipient, subject: rendered.subject, textBody: rendered.body });
         const callback = new URL(buildTwilioStatusCallbackUrl(env));
         callback.searchParams.set("groupAttemptId", attemptId);
-        return provider.sendSms({ to: first.recipient, body: rendered.body, statusCallbackUrl: callback.toString() });
+        const optOuts = await loadActiveNotificationOptOutAddresses(client);
+        if (optOuts.activeSmsOptOutPhones.some(phone => normalizeSmsPhoneForOptOut(phone) === normalizeSmsPhoneForOptOut(first.recipient))) {
+          throw new Error("sms_recipient_opted_out_before_send");
+        }
+        const attempt = await client.deliveryNotificationGroupAttempt.findUniqueOrThrow({ where: { id: attemptId } });
+        try {
+          return await provider.sendSms({ to: first.recipient, body: rendered.body, statusCallbackUrl: callback.toString() });
+        } catch (error) {
+          if (error instanceof DeliveryNotificationProviderError && error.provider === "twilio") {
+            if (supportsSmsConsentSync(client)) {
+              try {
+                await recordTwilioSmsOptOutFailure({ client, phone: first.recipient, providerCode: error.providerCode,
+                  eventKey: `failure:${attemptId}`, occurredAt: attempt.createdAt });
+              } catch (syncError) {
+                console.error(JSON.stringify({ message: "sms_consent_sync_failed", attemptId,
+                  providerCode: error.providerCode, errorName: syncError instanceof Error ? syncError.name : "UnknownError" }));
+              }
+            }
+            // A terminal payload can prove failure even when Twilio assigned a SID on HTTP 2xx.
+            if (error.deliveryFailed || (error.httpStatus !== null && error.httpStatus >= 400 &&
+                error.httpStatus < 500 && !error.externalMessageId)) {
+              await reconcileDeliveryNotificationGroupAttempt(client, { attemptId, provider: "twilio",
+                externalMessageId: error.externalMessageId, rawStatus: "FAILED", errorMessage: truncateError(error) });
+              await client.deliveryNotificationGroupAttempt.updateMany({ where: { id: attemptId, status: "FAILED" },
+                data: { providerCode: error.providerCode } });
+              rejectedAttemptId = attemptId;
+            }
+          }
+          throw error;
+        }
       },
       recordAccepted: async (attemptId, result) => {
         await reconcileDeliveryNotificationGroupAttempt(client, { attemptId, provider: result.provider,
           externalMessageId: result.externalMessageId, rawStatus: "SUBMITTED" });
       },
-      recordUncertain: attemptId => markDeliveryNotificationGroupUncertain(client, attemptId),
+      recordUncertain: async attemptId => {
+        if (attemptId !== rejectedAttemptId) await markDeliveryNotificationGroupUncertain(client, attemptId);
+      },
     });
     const writebacks = [];
     // Per-order payment clearance is never pooled and never placed in the provider retry boundary.
@@ -2092,7 +2150,7 @@ export async function dispatchGroupedDeliveryNotifications(options: DispatchDeli
         } catch (error) { writebacks.push({ eventId: event.id, error: truncateError(error) }); }
       }
     }
-    reports.push({ ...report, ...result, groupId, writebacks });
+    reports.push({ ...report, ...result, ...(rejectedAttemptId ? { outcome: "failed" } : {}), groupId, writebacks });
   }
   return { reports, preview: !preflight.send };
 }

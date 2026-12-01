@@ -30,6 +30,7 @@ export class DeliveryNotificationProviderError extends Error {
   readonly providerCode: string | null;
   readonly httpStatus: number | null;
   readonly externalMessageId: string | null;
+  readonly deliveryFailed: boolean;
 
   constructor(params: {
     provider: DeliveryNotificationProviderName;
@@ -37,6 +38,7 @@ export class DeliveryNotificationProviderError extends Error {
     providerCode?: string | null;
     httpStatus?: number | null;
     externalMessageId?: string | null;
+    deliveryFailed?: boolean;
   }) {
     super(params.message);
     this.name = "DeliveryNotificationProviderError";
@@ -44,6 +46,7 @@ export class DeliveryNotificationProviderError extends Error {
     this.providerCode = params.providerCode ?? null;
     this.httpStatus = params.httpStatus ?? null;
     this.externalMessageId = params.externalMessageId ?? null;
+    this.deliveryFailed = params.deliveryFailed ?? false;
   }
 }
 
@@ -142,10 +145,20 @@ export function createDeliveryNotificationProvider(
       );
       const text = await response.text();
       if (!response.ok) {
+        let providerCode = "SEND_FAILED";
+        try {
+          const rejection = JSON.parse(text) as { code?: unknown; error_code?: unknown };
+          const code = rejection.code ?? rejection.error_code;
+          if ((typeof code === "number" || typeof code === "string") && /^\d+$/.test(String(code))) {
+            providerCode = String(code);
+          }
+        } catch {
+          // Non-JSON gateway failures do not carry a structured Twilio code.
+        }
         throw new DeliveryNotificationProviderError({
           provider: "twilio",
           httpStatus: response.status,
-          providerCode: "SEND_FAILED",
+          providerCode,
           message: `Twilio SMS send failed: ${response.status} ${safeErrorText(text)}`,
         });
       }
@@ -153,8 +166,20 @@ export function createDeliveryNotificationProvider(
       const json = JSON.parse(text) as {
         sid?: string;
         status?: string;
-        error_code?: string | null;
+        error_code?: string | number | null;
       };
+      const status = json.status?.trim().toUpperCase();
+      const errorCode = json.error_code == null ? null : String(json.error_code);
+      if (status === "FAILED" || status === "UNDELIVERED" || errorCode === "21610") {
+        throw new DeliveryNotificationProviderError({
+          provider: "twilio",
+          providerCode: errorCode ?? status ?? "SEND_FAILED",
+          httpStatus: response.status,
+          externalMessageId: json.sid ?? null,
+          deliveryFailed: true,
+          message: `Twilio SMS delivery failed: ${response.status} ${safeErrorText(text)}`,
+        });
+      }
       return {
         provider: "twilio",
         externalMessageId: json.sid ?? null,

@@ -16,6 +16,8 @@ import {
 } from "@/lib/notifications/deliveryConfirmationSmsReplies";
 import { prisma } from "@/lib/prisma";
 import type { TwilioFormPayload } from "@/lib/notifications/twilioWebhook";
+import { recordTwilioSmsOptOutFailure, supportsSmsConsentSync } from "./smsConsentSync";
+import { normalizeSmsPhoneForOptOut } from "./notificationAddressNormalization";
 
 type DeliveryTwilioStatusClient = Pick<
   typeof prisma,
@@ -35,6 +37,7 @@ type StatusMatch =
       deliveryConfirmationId: string | null;
       notificationAttemptNumber: number;
       notificationAttemptChannel: NotificationChannel;
+      smsAttempt: { id: string; recipient: string | null; createdAt: Date; provider: string | null };
       orderThankYouAttemptId: null;
       orderThankYouEventId: null;
     }
@@ -47,6 +50,7 @@ type StatusMatch =
       orderThankYouEventId: string;
       orderThankYouAttemptNumber: number;
       orderThankYouAttemptChannel: NotificationChannel;
+      smsAttempt: { id: string; recipient: string | null; createdAt: Date; provider: string | null };
     }
   | {
       matchStatus: "MATCHED_EVENT";
@@ -184,6 +188,7 @@ async function findStatusMatch(
       deliveryConfirmationId: confirmations.length === 1 ? confirmations[0].id : null,
       notificationAttemptNumber: attempt.attemptNumber,
       notificationAttemptChannel: attempt.channel,
+      smsAttempt: attempt,
       orderThankYouAttemptId: null,
       orderThankYouEventId: null,
     };
@@ -206,6 +211,7 @@ async function findStatusMatch(
       orderThankYouEventId: thankYouAttempt.orderThankYouEventId,
       orderThankYouAttemptNumber: thankYouAttempt.attemptNumber,
       orderThankYouAttemptChannel: thankYouAttempt.channel,
+      smsAttempt: thankYouAttempt,
     };
   }
 
@@ -560,6 +566,18 @@ export async function handleTwilioMessageStatus(params: {
     }));
 
   const match = await findStatusMatch(client, messageSid);
+  if (FAILURE_STATUSES.has(messageStatus) && supportsSmsConsentSync(client) && "smsAttempt" in match) {
+    const attempt = match.smsAttempt;
+    const channel = match.matchStatus === "MATCHED_ATTEMPT"
+      ? match.notificationAttemptChannel : match.orderThankYouAttemptChannel;
+    if (channel === "SMS" && attempt.provider === "twilio" && attempt.recipient && toPhone &&
+        normalizeSmsPhoneForOptOut(attempt.recipient) === normalizeSmsPhoneForOptOut(toPhone)) {
+      await recordTwilioSmsOptOutFailure({ client: client as typeof prisma, phone: attempt.recipient,
+        providerCode: errorCode,
+        eventKey: `failure:${attempt.id}`,
+        occurredAt: attempt.createdAt, now });
+    }
+  }
   await updateMatchedAttempt({ client, match, messageStatus, errorCode, errorMessage, now });
   await updateMatchedEventFromStatus({
     client,

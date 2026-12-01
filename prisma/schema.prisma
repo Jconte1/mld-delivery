@@ -1116,6 +1116,29 @@ model DeliveryConfirmation {
   @@map("delivery_confirmations")
 }
 
+model SmsConsentEvent {
+  id         String   @id @default(cuid())
+  eventKey   String   @unique @db.VarChar(256)
+  phone      String   @db.VarChar(32)
+  optedIn    Boolean
+  source     String   @db.VarChar(64)
+  occurredAt DateTime
+  receivedAt DateTime @default(now())
+
+  @@index([phone, occurredAt])
+  @@map("sms_consent_events")
+}
+
+model SmsConsentState {
+  phone          String   @id @db.VarChar(32)
+  currentEventId String
+  optedIn        Boolean
+  occurredAt     DateTime
+  updatedAt      DateTime @updatedAt
+
+  @@map("sms_consent_states")
+}
+
 model SmsOptOut {
   id            String    @id @default(cuid())
   contactId     String?   @db.VarChar(64)
@@ -1175,6 +1198,12 @@ model ContactOptInWritebackAction {
   relatedEmailOptOutId String?                        @db.VarChar(64)
   queuedAt             DateTime?
   completedAt          DateTime?
+  smsConsentEventId    String?
+  smsPhone             String?                        @db.VarChar(32)
+  attempts             Int                            @default(0)
+  enqueueGeneration    Int                            @default(0)
+  nextAttemptAt        DateTime                       @default(now())
+  leaseExpiresAt       DateTime?
   createdAt            DateTime                       @default(now())
   updatedAt            DateTime                       @updatedAt
 
@@ -1185,6 +1214,7 @@ model ContactOptInWritebackAction {
   @@index([queueJobId])
   @@index([relatedSmsOptOutId])
   @@index([relatedEmailOptOutId])
+  @@index([smsConsentEventId, status, nextAttemptAt])
   @@map("contact_opt_in_writeback_actions")
 }
 

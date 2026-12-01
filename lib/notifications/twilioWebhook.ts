@@ -1,4 +1,5 @@
 import twilio from "twilio";
+import { withSmsOptOutFooter } from "./smsFormatting";
 
 export type TwilioFormPayload = Record<string, string>;
 
@@ -95,8 +96,9 @@ function escapeXml(value: string) {
 }
 
 export function twimlResponse(message: string | null | undefined, status = 200) {
-  const body = message
-    ? `<Response><Message>${escapeXml(message)}</Message></Response>`
+  const formattedMessage = message ? withSmsOptOutFooter(message) : "";
+  const body = formattedMessage
+    ? `<Response><Message>${escapeXml(formattedMessage)}</Message></Response>`
     : "<Response></Response>";
 
   return new Response(body, {

@@ -1,4 +1,5 @@
 import { currentCustomerPaymentAmount } from "./customerPaymentPresentation";
+import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
 import { recordTwilioSmsOptOutFailure, supportsSmsConsentSync } from "./smsConsentSync";
 import { assertExplicitDeliveryGroup, assertExplicitDeliveryOrders } from "./explicitDeliveryRun";
 import { paymentLifecycleBlockReason, paymentIsCleared } from "./paymentLifecycleEligibility";
@@ -753,6 +754,10 @@ function currentDispatchSafetyBlockReason(params: {
 }) {
   const event = params.event;
 
+  if (isExcludedDeliveryOrderType(event.orderType) || isExcludedDeliveryOrderType(event.order.orderType)) {
+    return "excluded_order_type";
+  }
+
   const deliveryRecipient = event.intervalType === "DAY_2" && event.recipientContactRole === "DELIVERY";
   if (deliveryRecipient ? event.order.deliveryContactSyncStatus !== "fetched" : event.order.primaryContactFetchSucceeded !== true) {
     return "recipient_contact_not_freshly_fetched";
@@ -925,6 +930,7 @@ async function renderForChannelContent(params: {
             buyerGroup: common.buyerGroup,
             orderNumber: event.orderNumber,
             contactName: common.contactName,
+            jobName: common.jobName,
             deliveryDate: event.deliveryDate,
             link,
             deliveryAddress: event.order.address,
@@ -937,6 +943,8 @@ async function renderForChannelContent(params: {
         buyerGroup: common.buyerGroup,
         orderNumber: event.orderNumber,
         contactName: common.contactName,
+        jobName: common.jobName,
+        jobAddress: common.jobAddress,
         deliveryDate: event.deliveryDate,
         link,
         touchNumber: touchNumber ?? undefined,

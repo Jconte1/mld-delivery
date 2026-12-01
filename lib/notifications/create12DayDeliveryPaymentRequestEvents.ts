@@ -66,6 +66,7 @@ export const DELIVERY_PAYMENT_REQUEST_12_DAY_INTERVAL_DAYS = 12;
 export const DELIVERY_PAYMENT_REQUEST_12_DAY_REQUESTED_ON_TIME = "09:19:00.000Z";
 
 export const DELIVERY_PAYMENT_REQUEST_12_DAY_SKIP_REASONS = {
+  excludedOrderType: "excluded_order_type",
   confirmationIncomplete: "six_week_confirmation_incomplete",
   alreadyConfirmed: "one_week_confirmation_already_true",
   existingClearanceNotification: "payment_cleared_existing_notification",

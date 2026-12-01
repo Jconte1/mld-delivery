@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { appendSalespersonSmsContact, renderGroupedIntervalSms, renderSalespersonContactText, renderGroupedSalespersonContactText } from "../lib/notifications/salespersonContactDisplay";
-import { renderDeliveryReminderMessage } from "../lib/notifications/helpers";
+import { formatJobName, renderDeliveryReminderMessage } from "../lib/notifications/helpers";
 import { render42DaySmsConfirmationMessage, render42DaySmsConfirmationReminderMessage } from "../lib/notifications/deliveryConfirmationSms";
 import { render42DayEmailConfirmationReminderMessage } from "../lib/notifications/deliveryConfirmationEmail";
 import { render30DayDeliveryReminderSms } from "../lib/notifications/deliveryReminder30Day";
@@ -11,6 +11,10 @@ import { render10DayDeliveryPaymentReminderSms } from "../lib/notifications/deli
 import { render8DayPaymentEnforcementCustomerSms } from "../lib/notifications/deliveryPaymentEnforcement8Day";
 import { render2DayDeliveryReminderSms } from "../lib/notifications/deliveryReminder2Day";
 import { renderDeliveryThankYou, renderWillCallThankYou } from "../lib/notifications/orderThankYouTemplates";
+import { renderOrderComplete } from "../lib/notifications/orderCompleteTemplates";
+import { getSmsInvalidDateFormatMessage, getSmsUnrecognizedResponseMessage, getSmsChangeRequestedNextStepMessage } from "../lib/notifications/deliveryConfirmationSms";
+import * as smsReplies from "../lib/notifications/deliveryConfirmationSmsReplies";
+import { SMS_OPT_OUT_FOOTER, withSmsOptOutFooter } from "../lib/notifications/smsFormatting";
 
 const contact = { salespersonName: "alex morgan", salespersonPhone: "8015550142", salespersonEmail: "Alex@Example.test", isActive: true };
 const footer = "Questions? Contact Alex Morgan at 801-555-0142 or alex@example.test.";
@@ -42,15 +46,51 @@ for (const body of sms) {
   assert(rendered.endsWith(`${footer}\n\nReply STOP to opt out.`));
   assert.equal(rendered.split("Reply STOP to opt out.").length - 1, 1);
 }
+const replyBodies = Object.entries(smsReplies)
+  .filter(([name]) => name.startsWith("getSms"))
+  .map(([, render]) => (render as (date: string) => string)(sample.deliveryDate));
+const extraBodies = [
+  ...replyBodies,
+  getSmsInvalidDateFormatMessage(), getSmsUnrecognizedResponseMessage(), getSmsChangeRequestedNextStepMessage(),
+  renderOrderComplete({ orderType: "SO", orderNumber: sample.orderNumber, completedAt: sample.deliveryDate }, "SMS").textBody,
+  "MLD: Your requested delivery date was saved for these orders. Updates are processing.",
+  "MLD: Message without a footer",
+  `MLD: Message with inline footer. ${SMS_OPT_OUT_FOOTER}`,
+  `MLD: Message with repeated footer. ${SMS_OPT_OUT_FOOTER}\n\n${SMS_OPT_OUT_FOOTER}`,
+];
+for (const body of [...sms, ...extraBodies]) {
+  const formatted = withSmsOptOutFooter(body);
+  assert(formatted.endsWith(`\n\n${SMS_OPT_OUT_FOOTER}`));
+  assert.equal(formatted.split(SMS_OPT_OUT_FOOTER).length - 1, 1);
+  assert.equal(withSmsOptOutFooter(formatted), formatted, "footer formatting is idempotent");
+}
+assert.equal(withSmsOptOutFooter("   "), "", "blank text is not turned into an outbound SMS");
 for (const touchNumber of [2, 3] as const) {
   const email = render42DayEmailConfirmationReminderMessage({ ...sample, touchNumber });
+  const reminderSms = render42DaySmsConfirmationReminderMessage({ ...sample, touchNumber });
+  assert(reminderSms.includes(sample.jobName), "both reminder texts identify the customer/job");
+  assert(!reminderSms.includes(sample.jobAddress), "address is added to reminder emails only");
   for (const body of [email.body, email.htmlBody]) {
     assert(body.includes(footer));
+    assert(body.includes(sample.jobName), "both reminder emails identify the customer/job");
+    assert(body.includes(sample.jobAddress), "both reminder emails include the address");
     assert.doesNotMatch(body, /make a payment|balance owed/i);
   }
   const escaped = render42DayEmailConfirmationReminderMessage({ ...sample, touchNumber,
     salespersonContact: { ...contact, salespersonName: "Alex <Morgan>" } });
   assert.match(escaped.htmlBody, /Alex &lt;Morgan&gt;/);
+  const escapedJob = render42DayEmailConfirmationReminderMessage({ ...sample, touchNumber,
+    jobName: "Example <Job>", jobAddress: "123 <Main> & Street" });
+  assert.match(escapedJob.htmlBody, /&lt;Job&gt;/);
+  assert.match(escapedJob.htmlBody, /&lt;Main&gt; &amp; Street/);
+  for (const locationDescription of [null, "", "MAIN"]) {
+    const jobName = formatJobName({ customerDescription: "Example Customer", locationDescription });
+    const missingLocation = render42DayEmailConfirmationReminderMessage({ ...sample, jobName, touchNumber });
+    const missingLocationSms = render42DaySmsConfirmationReminderMessage({ ...sample, jobName, touchNumber });
+    assert(missingLocation.body.includes("for Example Customer scheduled"));
+    assert(missingLocationSms.includes("for Example Customer"));
+    assert.doesNotMatch(missingLocation.body + missingLocationSms, /MAIN|Example Customer\s*\//);
+  }
 }
 for (const message of [renderDeliveryThankYou({ orderNumber: sample.orderNumber, requestedDeliveryDate: null, salespersonContact: contact }),
   renderWillCallThankYou({ orderNumber: sample.orderNumber, salespersonContact: contact })]) {
@@ -99,5 +139,6 @@ assert.match(dispatcher, /renderForChannelContent\(\{ event, channel: "SMS"/,
 const thankYou = readFileSync(new URL("../lib/notifications/orderThankYou.ts", import.meta.url), "utf8");
 assert.doesNotMatch(thankYou, /salespersonContact: selected.selectedChannel === "EMAIL"/);
 console.log(JSON.stringify({ ok: true, smsScenarios: sms.length, groupedSpacingScenarios: sms.length * 3,
+  smsFooterScenarios: sms.length + extraBodies.length,
   mixedPaymentGroup: true, reminderEmailScenarios: 2,
   groupedContacts: "same, different, missing", providerCalls: 0, databaseWrites: 0, erpCalls: 0 }));

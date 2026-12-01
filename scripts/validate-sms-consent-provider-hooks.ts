@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { withSmsOptOutFooter } from "../lib/notifications/smsFormatting";
+import { twimlResponse } from "../lib/notifications/twilioWebhook";
 
 async function main() {
   const require = createRequire(path.resolve("scripts/validate-sms-consent-provider-hooks.ts"));
@@ -45,7 +47,7 @@ async function main() {
         assert.equal(init?.method, "POST");
         const form = new URLSearchParams(String(init?.body));
         assert.equal(form.get("To"), input.to);
-        assert.equal(form.get("Body"), input.body);
+        assert.equal(form.get("Body"), withSmsOptOutFooter(input.body));
         assert.equal(form.get("StatusCallback"), input.statusCallbackUrl);
         return new Response(body, { status });
       };
@@ -117,9 +119,27 @@ async function main() {
     await assert.rejects(provider.sendSms(input), error => error === networkError);
     assert.equal(mockedFetchCalls, cases.length + terminalCases.length + 2);
 
+    for (const body of ["Mock SMS", "Mock SMS Reply STOP to opt out.",
+      "Mock SMS\n\nReply STOP to opt out.\n\nReply STOP to opt out."]) {
+      input.body = body;
+      respond(JSON.stringify({ sid: "SM-mock", status: "queued" }), 201);
+      await provider.sendSms(input);
+      const xml = await twimlResponse(body).text();
+      assert(xml.endsWith("\n\nReply STOP to opt out.</Message></Response>"));
+      assert.equal(xml.split("Reply STOP to opt out.").length - 1, 1);
+    }
+    for (const body of [null, undefined, "", "   "]) {
+      assert.equal(await twimlResponse(body).text(), "<Response></Response>",
+        "provider-managed STOP/START/HELP and empty replies remain silent");
+    }
+    const escapedReply = twimlResponse("MLD: A & B <order>", 500);
+    assert.equal(escapedReply.status, 500);
+    assert((await escapedReply.text()).includes("A &amp; B &lt;order&gt;\n\nReply STOP to opt out."));
+
     console.log(JSON.stringify({ ok: true, rejectionCases: cases.length, ignoredFailures,
       terminalSuccessResponseCases: terminalCases.length,
       successfulSendVerified: true, networkErrorPreserved: true, mockedFetchCalls,
+      providerFooterCases: 3, twimlFooterCases: 3, emptyTwiMLPreserved: true,
       liveNetworkCalls: 0, databaseWrites: 0 }, null, 2));
   } finally {
     globalThis.fetch = originalFetch;

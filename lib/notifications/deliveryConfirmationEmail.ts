@@ -209,6 +209,8 @@ export function render42DayEmailConfirmationReminderBody(params: {
   buyerGroup?: string | null;
   orderNumber: string;
   contactName: string;
+  jobName?: string | null;
+  jobAddress?: string | null;
   deliveryDate: Date | string;
   link: string;
   touchNumber?: DeliveryConfirmationReminderTouchNumber;
@@ -218,14 +220,17 @@ export function render42DayEmailConfirmationReminderBody(params: {
   const link = cleanNotificationText(params.link) ?? "";
   const deliveryDate = formatCustomerFriendlyDate(params.deliveryDate);
   const finalReminder = isFinalDeliveryConfirmationReminder(params.touchNumber);
+  const jobName = safeEmailJobName(params.jobName);
+  const jobContext = jobName === "your delivery" ? "" : ` for ${jobName}`;
 
   return [
     `Hello ${contactName},`,
     "",
     finalReminder
-      ? `This is the final reminder to confirm your upcoming ${formatDeliveryDescription(params.buyerGroup)} scheduled for ${deliveryDate}.`
-      : `This is a reminder to confirm your upcoming ${formatDeliveryDescription(params.buyerGroup)} scheduled for ${deliveryDate}.`,
+      ? `This is the final reminder to confirm your upcoming ${formatDeliveryDescription(params.buyerGroup)}${jobContext} scheduled for ${deliveryDate}.`
+      : `This is a reminder to confirm your upcoming ${formatDeliveryDescription(params.buyerGroup)}${jobContext} scheduled for ${deliveryDate}.`,
     "",
+    `Delivery address: ${safeEmailJobAddress(params.jobAddress)}`,
     `Order: ${params.orderNumber}`,
     "",
     "Please confirm your delivery or request a different date using the link below:",
@@ -248,6 +253,8 @@ export function render42DayEmailConfirmationReminderHtmlBody(params: {
   buyerGroup?: string | null;
   orderNumber: string;
   contactName: string;
+  jobName?: string | null;
+  jobAddress?: string | null;
   deliveryDate: Date | string;
   link: string;
   touchNumber?: DeliveryConfirmationReminderTouchNumber;
@@ -257,15 +264,18 @@ export function render42DayEmailConfirmationReminderHtmlBody(params: {
   const link = cleanNotificationText(params.link) ?? "";
   const deliveryDate = formatCustomerFriendlyDate(params.deliveryDate);
   const finalReminder = isFinalDeliveryConfirmationReminder(params.touchNumber);
+  const jobName = safeEmailJobName(params.jobName);
+  const jobContext = jobName === "your delivery" ? "" : ` for ${jobName}`;
   const paragraph = (value: string) => `<p>${escapeHtml(value)}</p>`;
 
   return [
     paragraph(`Hello ${contactName},`),
     paragraph(
       finalReminder
-        ? `This is the final reminder to confirm your upcoming ${formatDeliveryDescription(params.buyerGroup)} scheduled for ${deliveryDate}.`
-        : `This is a reminder to confirm your upcoming ${formatDeliveryDescription(params.buyerGroup)} scheduled for ${deliveryDate}.`
+        ? `This is the final reminder to confirm your upcoming ${formatDeliveryDescription(params.buyerGroup)}${jobContext} scheduled for ${deliveryDate}.`
+        : `This is a reminder to confirm your upcoming ${formatDeliveryDescription(params.buyerGroup)}${jobContext} scheduled for ${deliveryDate}.`
     ),
+    `<p>Delivery address: <strong>${escapeHtml(safeEmailJobAddress(params.jobAddress))}</strong></p>`,
     `<p>Order: <strong>${escapeHtml(params.orderNumber)}</strong></p>`,
     paragraph("Please confirm your delivery or request a different date using the link below:"),
     `<p><a href="${escapeHtml(
@@ -284,6 +294,8 @@ export function render42DayEmailConfirmationReminderMessage(params: {
   buyerGroup?: string | null;
   orderNumber: string;
   contactName: string;
+  jobName?: string | null;
+  jobAddress?: string | null;
   deliveryDate: Date | string;
   link: string;
   touchNumber?: DeliveryConfirmationReminderTouchNumber;

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { buildSalesOrderFilter, DEFAULT_EXCLUDED_ORDER_TYPES, isExcludedDeliveryOrderType } from "../lib/acumatica/client/acumaticaClient";
+import { paymentLifecycleBlockReason } from "../lib/notifications/paymentLifecycleEligibility";
 import { withExplicitDeliveryOrders, explicitDeliveryOrders, explicitDeliveryOrderWhere,
   assertExplicitDeliveryGroup, assertExplicitDeliveryOrders } from "../lib/notifications/explicitDeliveryRun";
 
@@ -27,6 +29,30 @@ async function main() {
   const row = { OrderType: { value: "SO" }, OrderNbr: { value: "SO12345" },
     Status: { value: "Open" }, ShipVia: { value: "DELIVERY SLC" } };
   assert.equal(demoDiscoveryBlockReason(row), null);
+  const filter = buildSalesOrderFilter({ requestedOn: "2026-12-09" });
+  for (const orderType of ["AF", "HW"]) {
+    assert(DEFAULT_EXCLUDED_ORDER_TYPES.includes(orderType));
+    assert(filter.includes(`OrderType ne '${orderType}'`));
+    assert(isExcludedDeliveryOrderType(` ${orderType.toLowerCase()} `));
+    assert.equal(demoDiscoveryBlockReason({ ...row, OrderType: { value: orderType } }), "excluded_order_type");
+    assert.equal(paymentLifecycleBlockReason({ orderType }), "excluded_order_type");
+    await assert.rejects(resolveDemoOrder(`${orderType}/TEST`, async () => [
+      { ...row, OrderType: { value: orderType }, OrderNbr: { value: "TEST" } },
+    ]), /excluded_order_type/);
+    const excludedImport = await importSalesOrdersForLineRequestedOn("2026-12-09", {
+      explicitOrdersOnly: true, orderLookups: [{ orderType, orderNumber: "TEST" }],
+      erpClient: {
+        fetchQualifyingSalesOrdersByLineRequestedOn: async () => { throw new Error("broad_fetch_forbidden"); },
+        fetchDeliverySalesOrderByOrderNumber: async () => [{ OrderType: { value: orderType }, OrderNbr: { value: "TEST" } }],
+        fetchDeliveryContactByContactId: async () => { throw new Error("contact_fetch_forbidden"); },
+      },
+    });
+    assert.equal(excludedImport.skippedOrders, 1);
+    assert.equal(excludedImport.ordersCreated + excludedImport.ordersUpdated, 0);
+    assert.equal(excludedImport.successfullyRefreshedOrders?.length ?? 0, 0);
+    assert(JSON.stringify(excludedImport.errors).includes("excluded_order_type"));
+  }
+  for (const orderType of ["SO", "PL", "PG"]) assert.equal(isExcludedDeliveryOrderType(orderType), false);
   assert.equal(demoDiscoveryBlockReason({ ...row, OrderType: { value: "QT" } }), "excluded_order_type");
   assert.equal(demoDiscoveryBlockReason({ ...row, ShipVia: { value: "WILL CALL" } }), "ship_via_not_delivery_eligible");
   assert.equal(demoDiscoveryBlockReason({ ...row, Status: { value: "Hold" } }), "order_status_not_discovery_eligible");
@@ -134,6 +160,7 @@ async function main() {
   assert.equal(executions, 2, "blocked runs cannot reach execution");
   assert.equal(explicitDeliveryOrders(), undefined, "scope is removed after errors");
   const dispatcher = readFileSync("lib/notifications/deliveryNotificationDispatcher.ts", "utf8");
+  assert.match(dispatcher, /isExcludedDeliveryOrderType\(event.orderType\)/);
   assert.ok(dispatcher.indexOf("assertExplicitDeliveryGroup(planned.groups)") < dispatcher.indexOf("for (const group of planned.groups)"));
   const noResponse = readFileSync("lib/notifications/deliveryConfirmationNoResponse.ts", "utf8");
   assert.match(noResponse, /const rows = await params.client.deliveryConfirmation.findMany\(\{\s*where: \{\s*\.\.\.explicitDeliveryOrderWhere\(\)/);

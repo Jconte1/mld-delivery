@@ -956,6 +956,19 @@ function validateStaticSafety(failures: string[]) {
 
 async function main() {
   const failures: string[] = [];
+  for (const orderType of ["AF", "HW"]) {
+    for (const daysOut of [41, 40, 39]) {
+      const store = new FakeDeliveryStore();
+      const candidate = store.seedConfirmation({ deliveryDate: addDays(RUN_DATE, daysOut),
+        reminder1Completed: true, reminder2Completed: true });
+      candidate.orderType = orderType;
+      candidate.orderDeliveryGroup.order.orderType = orderType;
+      await runApply(store);
+      assertEqual(store.notificationEvents.length, 0, `${orderType} ${daysOut}: no customer event`, failures);
+      assertEqual(store.internalNotificationEvents.length, 0, `${orderType} ${daysOut}: no escalation`, failures);
+      assertEqual(candidate.manualReviewRequired, false, `${orderType} ${daysOut}: no manual review`, failures);
+    }
+  }
   await validateReminderTouches(failures);
   await validateEscalation(failures);
   await validateCatchUpBeforeEscalation(failures);

@@ -4,6 +4,8 @@ import { DELIVERY_CONTACT_OPT_IN_CUSTOM_FIELDS } from "../contactOptInFields";
 export const DEFAULT_DELIVERY_ENDPOINT_VERSION = "24.200.001";
 
 export const DEFAULT_EXCLUDED_ORDER_TYPES = [
+  "AF",
+  "HW",
   "ED", // EDGE HOMES
   "GB", // GARVETT HOMES
   "BH",
@@ -37,6 +39,10 @@ export const DEFAULT_EXCLUDED_ORDER_TYPES = [
   "WB", // WOHALI BUILDERS
   "WP", // WASATCH PEAKS
 ];
+
+export function isExcludedDeliveryOrderType(orderType: string | null | undefined) {
+  return DEFAULT_EXCLUDED_ORDER_TYPES.includes(orderType?.trim().toUpperCase() ?? "");
+}
 
 export const DEFAULT_ALLOWED_SHIP_VIA = [
   "DELIVERY SW",

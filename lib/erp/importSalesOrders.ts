@@ -21,6 +21,7 @@ import { persistOrderReadiness } from "@/lib/delivery-readiness/orderLineReadine
 import { prisma } from "@/lib/prisma";
 import { observeImportedSmsConsent } from "../notifications/smsConsentSync";
 import { explicitDeliveryOrders, assertExplicitDeliveryOrders } from "../notifications/explicitDeliveryRun";
+import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
 
 export type ImportSalesOrdersResult = {
   deliveryContactWarnings?: Array<{ orderType: string; orderNumber: string; reason: string }>;
@@ -610,6 +611,12 @@ export async function importSalesOrdersForLineRequestedOn(
             orderNumber: identity.orderNumber,
           })
         );
+        continue;
+      }
+
+      if (isExcludedDeliveryOrderType(identity.orderType)) {
+        result.skippedOrders += 1;
+        result.errors.push(errorFor("excluded_order_type", identity));
         continue;
       }
 

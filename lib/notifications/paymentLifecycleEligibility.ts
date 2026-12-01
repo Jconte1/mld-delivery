@@ -1,10 +1,13 @@
 import type { DeliveryGroupPaymentEvaluation } from "../delivery-payment/deliveryGroupPayment";
+import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
 
 export function paymentLifecycleBlockReason(order: {
+  orderType?: string | null;
   confirmVia?: string | null;
   confirmWith?: string | null;
   acumaticaOneWeekConfirmed?: boolean | null;
 }) {
+  if (isExcludedDeliveryOrderType(order.orderType)) return "excluded_order_type";
   if (!order.confirmVia?.trim() || !order.confirmWith?.trim()) return "six_week_confirmation_incomplete";
   if (order.acumaticaOneWeekConfirmed === true) return "one_week_confirmation_already_true";
   return null;

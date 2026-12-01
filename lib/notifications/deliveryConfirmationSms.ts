@@ -11,6 +11,7 @@ import {
   normalizeNotificationName,
 } from "@/lib/notifications/helpers";
 import { shortenDeliveryConfirmationLink } from "@/lib/notifications/deliveryConfirmationLinks";
+import { withSmsOptOutFooter } from "./smsFormatting";
 
 const CONFIRMED_RESPONSES = new Set(["Y", "YES", "CONFIRM", "CONFIRMED"]);
 const CHANGE_REQUESTED_RESPONSES = new Set(["N", "NO", "CHANGE", "RESCHEDULE"]);
@@ -90,15 +91,15 @@ export function parseRequestedDeliveryDate(
 }
 
 export function getSmsInvalidDateFormatMessage() {
-  return "We could not read that date. Please reply with the new delivery date in MM/DD/YYYY format.";
+  return withSmsOptOutFooter("We could not read that date. Please reply with the new delivery date in MM/DD/YYYY format.");
 }
 
 export function getSmsUnrecognizedResponseMessage() {
-  return "Sorry, we did not understand that. Reply Y to confirm or N to change your delivery date.";
+  return withSmsOptOutFooter("Sorry, we did not understand that. Reply Y to confirm or N to change your delivery date.");
 }
 
 export function getSmsChangeRequestedNextStepMessage() {
-  return "Please provide the new delivery date in MM/DD/YYYY format.";
+  return withSmsOptOutFooter("Please provide the new delivery date in MM/DD/YYYY format.");
 }
 
 export function render42DaySmsConfirmationMessage(params: {
@@ -125,6 +126,7 @@ export function render42DaySmsConfirmationReminderMessage(params: {
   buyerGroup?: string | null;
   orderNumber: string;
   contactName?: string | null;
+  jobName?: string | null;
   deliveryDate: Date | string;
   link: string;
   deliveryAddress?: DeliveryDateEligibilityAddress | null;
@@ -136,12 +138,15 @@ export function render42DaySmsConfirmationReminderMessage(params: {
   const deliveryDate = formatCustomerFriendlyDate(params.deliveryDate);
   const contactName = normalizeNotificationName(params.contactName);
   const requestIntro = contactName ? `Hello ${contactName.split(/\s+/)[0]}, please` : "Please";
+  const jobName = normalizeCustomerDisplayText(params.jobName);
+  const jobContext = jobName && jobName.toUpperCase() !== "MAIN" && jobName !== "your delivery"
+    ? ` for ${jobName}` : "";
 
   if (params.touchNumber === 3) {
-    return `MLD Final reminder: Order# ${params.orderNumber}:\n\n${requestIntro} confirm or request a different date for your Mountain Land Design ${formatDeliveryDescription(params.buyerGroup)} on ${deliveryDate}.${routeNoteParagraph}\n\nReply Y or N.\n\nFor Delivery Details: ${link}\n\nReply STOP to opt out.`;
+    return `MLD Final reminder: Order# ${params.orderNumber}:\n\n${requestIntro} confirm or request a different date for your Mountain Land Design ${formatDeliveryDescription(params.buyerGroup)}${jobContext} on ${deliveryDate}.${routeNoteParagraph}\n\nReply Y or N.\n\nFor Delivery Details: ${link}\n\nReply STOP to opt out.`;
   }
 
-  return `MLD Reminder: Order# ${params.orderNumber}:\n\n${requestIntro} confirm your Mountain Land Design ${formatDeliveryDescription(params.buyerGroup)} for ${deliveryDate}.${routeNoteParagraph}\n\nReply Y to confirm or N to request a different date.\n\nFor Delivery Details: ${link}\n\nReply STOP to opt out.`;
+  return `MLD Reminder: Order# ${params.orderNumber}:\n\n${requestIntro} confirm your Mountain Land Design ${formatDeliveryDescription(params.buyerGroup)}${jobContext} scheduled for ${deliveryDate}.${routeNoteParagraph}\n\nReply Y to confirm or N to request a different date.\n\nFor Delivery Details: ${link}\n\nReply STOP to opt out.`;
 }
 
 export function buildDeliveryConfirmationScopeKey(params: {

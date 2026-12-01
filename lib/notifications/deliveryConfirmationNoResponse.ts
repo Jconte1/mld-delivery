@@ -1,3 +1,4 @@
+import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
 import type { ImportSalesOrdersResult } from "@/lib/erp/importSalesOrders";
 import { groupEvidenceSelect, sharedAttemptEvidence } from "./deliveryNotificationGroupEvidence";
 import {
@@ -68,6 +69,7 @@ export const DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS = {
   inactiveDeliveryGroup: "inactive_delivery_group",
   noActiveDeliveryLines: "no_active_delivery_lines",
   orderNotActive: "order_not_active",
+  excludedOrderType: "excluded_order_type",
   customerAlreadyResponded: "customer_already_responded",
   manualReviewAlreadyRequired: "manual_review_already_required",
   confirmationLinkMissing: "confirmation_link_missing",
@@ -901,6 +903,9 @@ function candidateStopReason(
 
   const deliveryGroup = confirmation.orderDeliveryGroup;
   const order = deliveryGroup.order;
+  if (isExcludedDeliveryOrderType(confirmation.orderType) || isExcludedDeliveryOrderType(order.orderType)) {
+    return DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS.excludedOrderType;
+  }
   if (normalizeAcumaticaConfirmVia(order.confirmVia)) {
     return DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS.alreadyConfirmedInAcumatica;
   }
@@ -1483,7 +1488,8 @@ function stopReasonToDecision(
   if (
     reason === DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS.staleDeliveryDate ||
     reason === DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS.inactiveDeliveryGroup ||
-    reason === DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS.orderNotActive
+    reason === DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS.orderNotActive ||
+    reason === DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS.excludedOrderType
   ) {
     return "SKIP_STALE";
   }
@@ -1800,11 +1806,14 @@ function renderCustomerTouchMessages(params: {
   }
 
   const touchNumber = params.action === "SEND_REMINDER_1" ? 2 : 3;
+  const jobName = formatJobName({ customerDescription: order.customerDescription, locationDescription: order.locationDescription });
+  const jobAddress = order.address ? formatJobAddress(order.address) : null;
   return {
     smsMessage: render42DaySmsConfirmationReminderMessage({
       buyerGroup: formatOrderGroup(order.buyerGroup, order.orderType),
       orderNumber: order.orderNumber,
       contactName: contactNameForCandidate(params.candidate),
+      jobName,
       deliveryDate: deliveryGroup.deliveryDate,
       link: params.link,
       deliveryAddress: order.address,
@@ -1814,6 +1823,8 @@ function renderCustomerTouchMessages(params: {
       buyerGroup: formatOrderGroup(order.buyerGroup, order.orderType),
       orderNumber: order.orderNumber,
       contactName: contactNameForCandidate(params.candidate),
+      jobName,
+      jobAddress,
       deliveryDate: deliveryGroup.deliveryDate,
       link: params.link,
       touchNumber,
@@ -2643,6 +2654,7 @@ async function processReminderCandidate(params: {
     buyerGroup: formatOrderGroup(order.buyerGroup, order.orderType),
     orderNumber: order.orderNumber,
     contactName: contactNameForCandidate(candidate),
+    jobName: formatJobName({ customerDescription: order.customerDescription, locationDescription: order.locationDescription }),
     deliveryDate: deliveryGroup.deliveryDate,
     link,
     deliveryAddress: order.address,
@@ -2652,6 +2664,8 @@ async function processReminderCandidate(params: {
     buyerGroup: formatOrderGroup(order.buyerGroup, order.orderType),
     orderNumber: order.orderNumber,
     contactName: contactNameForCandidate(candidate),
+    jobName: formatJobName({ customerDescription: order.customerDescription, locationDescription: order.locationDescription }),
+    jobAddress: order.address ? formatJobAddress(order.address) : null,
     deliveryDate: deliveryGroup.deliveryDate,
     link,
     touchNumber: params.schedule.touchNumber,

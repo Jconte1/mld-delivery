@@ -1,4 +1,5 @@
 import { normalizeDeliveryAppBaseUrl } from "@/lib/notifications/deliveryConfirmationLinks";
+import { withSmsOptOutFooter } from "./smsFormatting";
 
 export type DeliveryNotificationProviderName = "twilio" | "ms_graph";
 
@@ -124,7 +125,7 @@ export function createDeliveryNotificationProvider(
 
       const body = new URLSearchParams();
       body.set("To", input.to);
-      body.set("Body", input.body);
+      body.set("Body", withSmsOptOutFooter(input.body));
       body.set("StatusCallback", input.statusCallbackUrl);
       if (messagingServiceSid) {
         body.set("MessagingServiceSid", messagingServiceSid);

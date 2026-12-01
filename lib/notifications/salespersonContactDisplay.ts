@@ -2,6 +2,7 @@ import {
   cleanNotificationText,
   normalizeNotificationName,
 } from "@/lib/notifications/helpers";
+import { withoutSmsOptOutFooter, withSmsOptOutFooter } from "./smsFormatting";
 
 export type SalespersonContactInput = {
   salespersonName?: string | null;
@@ -97,16 +98,8 @@ export function renderSalespersonContactText(contact: SalespersonContactInput | 
   return display ? `Questions? Contact ${display.targetText}.` : "Questions? Contact your MLD salesperson.";
 }
 
-const SMS_OPT_OUT_FOOTER = "Reply STOP to opt out.";
-
-function withoutSmsOptOutFooter(body: string) {
-  const content = body.trim();
-  return content.endsWith(SMS_OPT_OUT_FOOTER)
-    ? content.slice(0, -SMS_OPT_OUT_FOOTER.length).trimEnd() : content;
-}
-
 export function appendSalespersonSmsContact(body: string, contactText: string) {
-  return `${withoutSmsOptOutFooter(body)}\n\n${contactText}\n\n${SMS_OPT_OUT_FOOTER}`;
+  return withSmsOptOutFooter(`${withoutSmsOptOutFooter(body)}\n\n${contactText}`);
 }
 
 export function renderGroupedIntervalSms(bodies: string[], contactText: string) {

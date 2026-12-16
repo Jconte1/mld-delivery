@@ -673,6 +673,7 @@ async function loadDeliveryGroupsForTargetDate(targetDeliveryDate: string) {
       },
       order: {
         include: {
+          lines: { select: { warehouseId: true } },
           address: true,
           total: true,
           deliveryContact: { include: {

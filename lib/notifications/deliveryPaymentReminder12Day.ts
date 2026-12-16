@@ -1,4 +1,5 @@
 import type { OrderLineReadinessSummary } from "@/lib/delivery-readiness/orderLineReadiness";
+import { withMldEmailSubject } from "./emailSubject";
 import {
   formatCurrencyAmount,
   formatCustomerFriendlyDate,
@@ -60,11 +61,11 @@ export function render12DayDeliveryPaymentReminderSms(
 export function render12DayDeliveryPaymentReminderEmail(
   params: Render12DayDeliveryPaymentReminderParams
 ) {
-  const subject = `Balance Reminder: ${renderDeliveryReminderEmailSubject({
+  const subject = withMldEmailSubject(renderDeliveryReminderEmailSubject({
     buyerGroup: params.buyerGroup,
     jobName: params.jobName,
     deliveryDate: params.deliveryDate,
-  })}`;
+  }), "Balance Reminder: ");
   const deliveryDate = formatCustomerFriendlyDate(params.deliveryDate);
   const deliveryDescription = formatDeliveryDescription(params.buyerGroup);
   const salespersonFooter = renderSalespersonEmailFooterText(params.salespersonContact);

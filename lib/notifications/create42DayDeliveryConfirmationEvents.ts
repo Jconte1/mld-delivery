@@ -1,3 +1,4 @@
+import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { createUnsentEventRecovery, type UnsentEventRecoverySummary } from "./unsentEventRecovery";
 import {
   InternalOrderLifecycleStatus,
@@ -377,6 +378,7 @@ export async function find42DayDeliveryConfirmationTargetGroups(
       status: true,
       order: {
         select: {
+          lines: notificationWarehouseLinesSelect,
           id: true,
           orderType: true,
           orderNumber: true,
@@ -387,6 +389,7 @@ export async function find42DayDeliveryConfirmationTargetGroups(
           salespersonNumber: true,
           customerDescription: true,
           locationDescription: true,
+          locationId: true,
           address: {
             select: {
               addressLine1: true,
@@ -478,6 +481,12 @@ export async function create42DayDeliveryConfirmationEvents(
 
   for (const deliveryGroup of deliveryGroups) {
     const order = deliveryGroup.order;
+    const warehouseBlock = orderNotificationWarehouseBlock(order);
+    if (warehouseBlock) {
+      summary.deliveryGroupsSkippedIneligible += 1;
+      addSkippedReason(summary, warehouseBlock);
+      continue;
+    }
     if (!is42DayDeliveryGroupEligible(deliveryGroup)) {
       summary.deliveryGroupsSkippedIneligible += 1;
       if (options.orderScope) {
@@ -911,6 +920,7 @@ export async function create42DayDeliveryConfirmationEvents(
     const contactName = formatContactName(order.contact);
     const jobName = formatJobName({
       customerDescription: order.customerDescription,
+      locationId: order.locationId,
       locationDescription: order.locationDescription,
     });
     const jobAddress = safeJobAddress(order.address ?? {});
@@ -993,6 +1003,7 @@ export async function create42DayDeliveryConfirmationEvents(
             contactName,
             buyerGroup: order.buyerGroup,
             customerDescription: order.customerDescription,
+            locationId: order.locationId,
             locationDescription: order.locationDescription,
             jobName,
             jobAddress,

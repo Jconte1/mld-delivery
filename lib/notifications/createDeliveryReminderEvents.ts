@@ -1,3 +1,4 @@
+import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { createUnsentEventRecovery, type UnsentEventRecoverySummary } from "./unsentEventRecovery";
 import {
   InternalOrderLifecycleStatus,
@@ -263,6 +264,7 @@ export async function createDeliveryReminderEvents(
       status: true,
       order: {
         select: {
+          lines: notificationWarehouseLinesSelect,
           id: true,
           orderType: true,
           orderNumber: true,
@@ -270,6 +272,7 @@ export async function createDeliveryReminderEvents(
           internalLifecycleStatus: true,
           customerDescription: true,
           locationDescription: true,
+          locationId: true,
           buyerGroup: true,
           salespersonNumber: true,
           address: {
@@ -326,6 +329,12 @@ export async function createDeliveryReminderEvents(
 
   for (const deliveryGroup of scopedDeliveryGroups) {
     const order = deliveryGroup.order;
+    const warehouseBlock = orderNotificationWarehouseBlock(order);
+    if (warehouseBlock) {
+      summary.deliveryGroupsSkippedIneligible += 1;
+      addSkippedReason(summary, warehouseBlock);
+      continue;
+    }
     if (
       isCompletedOrCancelledStatus(order.status) ||
       isCompletedOrCancelledStatus(deliveryGroup.status) ||
@@ -453,6 +462,7 @@ export async function createDeliveryReminderEvents(
     const contactName = formatContactName(order.contact);
     const jobName = formatJobName({
       customerDescription: order.customerDescription,
+      locationId: order.locationId,
       locationDescription: order.locationDescription,
     });
     const jobAddress = safeJobAddress(order.address ?? {});

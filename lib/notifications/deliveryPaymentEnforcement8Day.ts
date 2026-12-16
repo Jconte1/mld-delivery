@@ -77,7 +77,7 @@ export function render8DayPaymentEnforcementCustomerEmail(
   const amountDue = formatCurrencyAmount(params.amountDueNowRounded);
   const salespersonDisplay = getSalespersonContactDisplay(params.salespersonContact);
   const salespersonFooter = salespersonDisplay?.emailFooterText ?? null;
-  const subject = `Attention: ${formatOrderGroup(params.buyerGroup) ? `${formatOrderGroup(params.buyerGroup)} ` : ""}Delivery Order On Hold - ${params.jobName} - ${deliveryDate}`;
+  const subject = `MLD | Attention: ${formatOrderGroup(params.buyerGroup) ? `${formatOrderGroup(params.buyerGroup)} ` : ""}Delivery Order On Hold - ${params.jobName} - ${deliveryDate}`;
 
   const bodyParts = [
     `Hello ${normalizeNotificationName(params.contactName) ?? "there"},`,
@@ -132,7 +132,7 @@ export function render8DayPaymentEnforcementInternalSuccess(
   const greetingName = normalizeNotificationName(params.salespersonName) ?? "there";
   const contacts = customerContactLines(params);
   const customerContact = contacts.length > 0 ? contacts.join("\n") : "No customer contact on file.";
-  const subject = `Customer Payment Missed: ${params.orderNumber} - ${params.jobName} - ${deliveryDate}`;
+  const subject = `MLD | Customer Payment Missed: ${params.orderNumber} - ${params.jobName} - ${deliveryDate}`;
   const body = [
     `Hello ${greetingName},`,
     "",
@@ -172,7 +172,7 @@ export function render8DayPaymentEnforcementInternalFailure(
   const amountDue = formatCurrencyAmount(params.amountDueNowRounded);
   const greetingName = normalizeNotificationName(params.salespersonName) ?? "Internal Team";
   const errorSummary = clean(params.errorSummary) ?? "Unknown hold write failure.";
-  const subject = `Action Needed: Automated Hold Failed - ${params.orderNumber} - ${params.jobName}`;
+  const subject = `MLD | Action Needed: Automated Hold Failed - ${params.orderNumber} - ${params.jobName}`;
   const body = [
     `Hello ${greetingName},`,
     "",

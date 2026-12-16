@@ -1,3 +1,7 @@
+import { erpOrderNotificationWarehouseBlock } from "./warehouseEligibility";
+import { thankYouAttemptRequiresReconciliation, thankYouSummaryHealthy, thankYouWritebackVerified } from "./thankYouSafety";
+import { classifyProviderFailure, isDefiniteProviderRejection } from "./providerOutcome";
+import { ExecutionResultError, executionResultOutcome, failedExecutionResult, outcomeSucceeded, readExecutionOutcome } from "./executionOutcome";
 import {
   NotificationAttemptStatus,
   NotificationChannel,
@@ -8,10 +12,11 @@ import {
 import {
   DEFAULT_ALLOWED_SHIP_VIA,
   DEFAULT_ALLOWED_STATUSES,
+  isExcludedDeliveryOrderType,
 } from "@/lib/acumatica/client/acumaticaClient";
 import { mapAcumaticaContactOptIns } from "@/lib/acumatica/contactOptInFields";
 import { QueueErpClient } from "@/lib/erp/queueErpClient";
-import { selectNotificationChannel, getSalesOrderBuyerGroup } from "@/lib/notifications/helpers";
+import { selectNotificationChannel, getSalesOrderBuyerGroup, formatJobAddress } from "@/lib/notifications/helpers";
 import { getActiveSalespersonContact } from "@/lib/notifications/salespersonContactCache";
 import {
   loadActiveNotificationOptOutAddresses,
@@ -50,6 +55,7 @@ const DEFAULT_WILL_CALL_SHIP_VIAS = [
   "WILL CALL JX",
   "WILL CALL PR",
   "WILL CALL SLC",
+  "WILL CALL SL",
   "TRANS BOISE",
   "TRANS JACKSON",
   "TRANS PROVO",
@@ -66,6 +72,7 @@ export type ThankYouCandidate = {
   customerId: string | null;
   customerName: string | null;
   locationName: string | null;
+  locationId?: string | null;
   buyerGroup: string | null;
   billingZip: string | null;
   requestedDeliveryDate: Date | null;
@@ -133,6 +140,7 @@ export function parseThankYouCandidate(row: unknown): ThankYouCandidate | null {
     customerId: text(field(row, "CustomerID", "Customer", "SOOrder_CustomerID", "SOOrder.CustomerID")),
     customerName: text(field(row, "CustomerName", "CustomerID_Description", "SOOrder_CustomerID_Description", "SOOrder.CustomerID_Description")),
     locationName: text(field(row, "LocationName", "CustomerLocationID_Description", "SOOrder_CustomerLocationID_Description", "SOOrder.CustomerLocationID_Description")),
+    locationId: text(field(row, "LocationID", "CustomerLocationID", "SOOrder_CustomerLocationID", "SOOrder.CustomerLocationID")),
     buyerGroup: text(field(row, "AttributeBUYERGROUP", "SOOrder_AttributeBUYERGROUP", "SOOrder.AttributeBUYERGROUP")),
     billingZip: text(field(row, "PostalCode", "BillingZip", "SOOrder_BillingZip", "SOOrder.BillingZip")),
     requestedDeliveryDate: dateValue(field(
@@ -146,6 +154,7 @@ export function parseThankYouCandidate(row: unknown): ThankYouCandidate | null {
     thankYouAlreadySent: booleanValue(field(
       row,
       "ThankYou",
+      "ThankYouSent",
       "AttributeTHANKYOU",
       "SOOrder_AttributeTHANKYOU",
       "SOOrder.AttributeTHANKYOU"
@@ -186,6 +195,21 @@ function contactMatch(rows: unknown[], contactId: string) {
 
 function fullOrderRequestedDate(order: unknown, fallback: Date | null) {
   return dateValue(field(order, "RequestedOn", "DeliveryDate", "ShipDate")) ?? fallback;
+}
+
+export function thankYouDeliveryDisplay(order: unknown, candidate: ThankYouCandidate) {
+  const rawAddress = value(field(order, "ShipToAddress"));
+  const address = Array.isArray(rawAddress) ? rawAddress[0] : rawAddress;
+  return {
+    locationId: text(field(order, "LocationID")) ?? candidate.locationId,
+    deliveryAddress: formatJobAddress({
+      addressLine1: text(field(address, "AddressLine1")),
+      addressLine2: text(field(address, "AddressLine2")),
+      city: text(field(address, "City")),
+      state: text(field(address, "State")),
+      postalCode: text(field(address, "PostalCode")),
+    }) || null,
+  };
 }
 
 function denverDateKey(date: Date) {
@@ -275,7 +299,13 @@ async function contactForRun(contactId: string, contact: unknown, now: Date, sen
   return { contactId, ...freshContactData(contact), smsOptOuts, emailOptOuts };
 }
 
+export function thankYouOrderTypeIsExcluded(orderType: string, classification: OrderThankYouClassification | null) {
+  return isExcludedDeliveryOrderType(orderType) &&
+    !(normalize(orderType) === "HW" && classification === OrderThankYouClassification.WILL_CALL);
+}
+
 function skippedReason(candidate: ThankYouCandidate, classification: OrderThankYouClassification | null) {
+  if (thankYouOrderTypeIsExcluded(candidate.orderType, classification)) return "excluded_order_type";
   if (!ACTIVE_STATUSES.has(normalize(candidate.status))) return "status_not_eligible";
   if (!classification) return "unsupported_ship_via";
   if (candidate.thankYouAlreadySent) return "thank_you_already_true";
@@ -345,7 +375,7 @@ export async function reconcileOrderThankYouWritebacks(now = new Date()) {
     }
     try {
       const job = await getThankYouQueueJob(event.acumaticaWritebackJobId);
-      if (job.status === "succeeded") {
+      if (thankYouWritebackVerified(job, event)) {
         await prisma.orderThankYouEvent.update({
           where: { id: event.id },
           data: {
@@ -356,6 +386,12 @@ export async function reconcileOrderThankYouWritebacks(now = new Date()) {
           },
         });
         completed += 1;
+      } else if (job.status === "succeeded") {
+        await prisma.orderThankYouEvent.update({ where: { id: event.id }, data: {
+          acumaticaWritebackStatus: "verification_required", acumaticaWritebackCheckedAt: now,
+          acumaticaWritebackError: "Queue job succeeded without matching ERP readback proof of THANKYOU=true; do not resend the notification.",
+        } });
+        failed += 1;
       } else if (job.status === "failed") {
         await prisma.orderThankYouEvent.update({
           where: { id: event.id },
@@ -416,6 +452,9 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
     sent: 0,
     skipped: 0,
     failed: 0,
+    reconciliationRequiredCount: 0,
+    discoveryErrors: report.rows.length - parsed.length,
+    writebackQueueFailures: 0,
     attemptsCreated: 0,
     writebacksQueued: 0,
     skipReasons: {} as Record<string, number>,
@@ -437,11 +476,19 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
 
     const existing = await prisma.orderThankYouEvent.findUnique({
       where: { orderType_orderNumber: { orderType: candidate.orderType, orderNumber: candidate.orderNumber } },
-      include: { attempts: { orderBy: { attemptNumber: "desc" }, take: 1 } },
+      include: { attempts: { orderBy: { attemptNumber: "desc" } } },
     });
     if (existing?.firstSentAt) {
       noteSkip("already_sent");
       summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber, outcome: "skipped", reason: "already_sent", eventId: existing.id });
+      continue;
+    }
+    if (existing && ((existing.status === NotificationEventStatus.PENDING && !existing.attempts.length) ||
+        existing.attempts.some(thankYouAttemptRequiresReconciliation))) {
+      summary.reconciliationRequiredCount += 1;
+      noteSkip("provider_outcome_requires_reconciliation");
+      summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber,
+        outcome: "reconciliation_required", reason: "provider_outcome_requires_reconciliation", eventId: existing.id });
       continue;
     }
     const nonRetryableAttemptStatuses = new Set<NotificationAttemptStatus>([
@@ -459,6 +506,12 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
       const fullRows = await erp.fetchDeliverySalesOrderByOrderNumber(candidate.orderNumber, candidate.orderType);
       const fullOrder = fullOrderMatch(fullRows, candidate);
       if (!fullOrder) throw new Error("fresh_full_order_not_found");
+      const warehouseBlock = erpOrderNotificationWarehouseBlock(fullOrder);
+      if (warehouseBlock) {
+        noteSkip(warehouseBlock);
+        summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber, outcome: "skipped", reason: warehouseBlock });
+        continue;
+      }
       const contactId = text(field(fullOrder, "ContactID"));
       if (!contactId) throw new Error("fresh_order_contact_id_missing");
       const contactRows = await erp.fetchDeliveryContactByContactId(contactId);
@@ -504,6 +557,7 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
       }
 
       const deliveryDate = fullOrderRequestedDate(fullOrder, candidate.requestedDeliveryDate);
+      const deliveryDisplay = thankYouDeliveryDisplay(fullOrder, candidate);
       const salespersonContact = await getActiveSalespersonContact(text(field(fullOrder, "SalespersonNumber")));
       const rendered = classification === OrderThankYouClassification.DELIVERY
         ? renderDeliveryThankYou({
@@ -513,6 +567,7 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
             customerName: candidate.customerName,
             locationName: candidate.locationName,
             requestedDeliveryDate: deliveryDate,
+            ...deliveryDisplay,
             salespersonContact,
           })
         : renderWillCallThankYou({
@@ -521,6 +576,7 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
             buyerGroup: getSalesOrderBuyerGroup(fullOrder) ?? candidate.buyerGroup,
             customerName: candidate.customerName,
             locationName: candidate.locationName,
+            locationId: deliveryDisplay.locationId,
             salespersonContact,
           });
       const messageTextBody = selected.selectedChannel === "EMAIL" && "emailTextBody" in rendered && typeof rendered.emailTextBody === "string"
@@ -572,7 +628,6 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
           channelReason: selected.channelReason,
           recipientEmail: selected.recipientEmail ?? null,
           recipientPhone: selected.recipientPhone ?? null,
-          status: NotificationEventStatus.SCHEDULED,
           reasonSkipped: null,
           reasonFailed: null,
           reportFetchedAt: now,
@@ -582,7 +637,8 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
         },
       });
       const claimed = await prisma.orderThankYouEvent.updateMany({
-        where: { id: event.id, status: NotificationEventStatus.SCHEDULED, firstSentAt: null },
+        where: { id: event.id, status: { in: [NotificationEventStatus.SCHEDULED, NotificationEventStatus.FAILED, NotificationEventStatus.SKIPPED] }, firstSentAt: null,
+          attempts: { none: { status: { in: [NotificationAttemptStatus.CREATED, NotificationAttemptStatus.SUBMITTED, NotificationAttemptStatus.DELIVERED] } } } },
         data: { status: NotificationEventStatus.PENDING },
       });
       if (claimed.count !== 1) {
@@ -610,6 +666,7 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
         },
       });
       summary.attemptsCreated += 1;
+      let providerAccepted = false;
       try {
         if (channel === NotificationChannel.SMS) {
           const freshOptOuts = await loadActiveNotificationOptOutAddresses(prisma);
@@ -620,6 +677,7 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
         const result = channel === NotificationChannel.SMS
           ? await provider.sendSms({ to: recipient, body: rendered.textBody, statusCallbackUrl: buildTwilioStatusCallbackUrl() })
           : await provider.sendEmail({ to: recipient, subject: rendered.subject, textBody: messageTextBody, htmlBody: rendered.htmlBody });
+        providerAccepted = true;
         await prisma.$transaction([
           prisma.orderThankYouAttempt.update({
             where: { id: attempt.id },
@@ -645,9 +703,30 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
           }),
         ]);
         summary.sent += 1;
-        if (await enqueueEventWriteback(event.id)) summary.writebacksQueued += 1;
         summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber, outcome: "submitted", classification, selectedChannel: channel, eventId: event.id, attemptId: attempt.id, provider: result.provider, externalMessageIdPresent: Boolean(result.externalMessageId) });
+        try {
+          if (await enqueueEventWriteback(event.id)) summary.writebacksQueued += 1;
+          else {
+            const state = await prisma.orderThankYouEvent.findUniqueOrThrow({ where: { id: event.id } });
+            if (state.acumaticaWritebackStatus === "enqueue_failed") {
+              summary.writebackQueueFailures += 1;
+              summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber,
+                outcome: "writeback_queue_failed", reason: state.acumaticaWritebackError, eventId: event.id });
+            }
+          }
+        } catch (error) {
+          summary.writebackQueueFailures += 1;
+          summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber,
+            outcome: "writeback_queue_failed", reason: cleanError(error), eventId: event.id });
+        }
       } catch (error) {
+        if (providerAccepted || !isDefiniteProviderRejection(error)) {
+          summary.reconciliationRequiredCount += 1;
+          summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber,
+            outcome: "reconciliation_required", reason: providerAccepted ? "provider_accepted_persistence_uncertain" : "provider_outcome_unknown_reconcile_before_retry",
+            providerAccepted, eventId: event.id, attemptId: attempt.id });
+          continue;
+        }
         const providerError = error instanceof DeliveryNotificationProviderError ? error : null;
         if (channel === NotificationChannel.SMS && providerError?.provider === "twilio" && supportsSmsConsentSync(prisma)) {
           try {
@@ -668,7 +747,7 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
               providerCode: providerError?.providerCode,
               httpStatus: providerError?.httpStatus,
               externalMessageId: providerError?.externalMessageId,
-              errorMessage: message,
+              errorMessage: `[provider_failure:${classifyProviderFailure(error).kind}] ${message}`.slice(0, 1024),
             },
           }),
           prisma.orderThankYouEvent.update({
@@ -685,38 +764,64 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
       summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber, outcome: "failed_closed", reason });
     }
   }
-  return summary;
+  return { ...summary, ok: thankYouSummaryHealthy(summary) };
 }
 
-export async function runScheduledOrderThankYou(params: { now?: Date; send?: boolean } = {}) {
+export async function runScheduledOrderThankYou(params: { now?: Date; send?: boolean; allowFailedRetry?: boolean;
+  client?: Pick<typeof prisma, "deliveryIntervalSchedulerRun">;
+  run?: (options: RunOrderThankYouOptions) => Promise<Record<string, unknown>> } = {}) {
+  const client = params.client ?? prisma;
   const now = params.now ?? new Date();
   const date = denverDateKey(now);
   const time = new Intl.DateTimeFormat("en-US", { timeZone: "America/Denver", hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
   const lockKey = `order_thank_you:${date}`;
-  const existing = await prisma.deliveryIntervalSchedulerRun.findUnique({ where: { lockKey } });
+  const existing = await client.deliveryIntervalSchedulerRun.findUnique({ where: { lockKey } });
   if (existing?.status === "SUCCESS") return { ok: true, phase: "skipped_already_completed", lockKey };
-  if (existing?.status === "RUNNING" && now.getTime() - existing.updatedAt.getTime() < 30 * 60 * 1000) {
+  if (existing?.status === "RUNNING") {
     return { ok: true, phase: "skipped_already_running", lockKey };
   }
-  const row = existing
-    ? await prisma.deliveryIntervalSchedulerRun.update({
-        where: { id: existing.id },
-        data: { status: "RUNNING", retryCount: { increment: 1 }, startedAt: now, completedAt: null, failedAt: null, errorMessage: null },
-      })
-    : await prisma.deliveryIntervalSchedulerRun.create({
+  if (existing && readExecutionOutcome(existing.resultSummary)?.recovery === "RECONCILE_BEFORE_RETRY") {
+    return { ok: false, phase: "skipped_reconciliation_required", lockKey };
+  }
+  if (existing && !params.allowFailedRetry) return { ok: true, phase: "skipped_failed_requires_retry_flag", lockKey };
+  let row: { id: string };
+  if (existing) {
+    const claim = await client.deliveryIntervalSchedulerRun.updateMany({
+      where: { id: existing.id, status: "FAILED", retryCount: existing.retryCount },
+      data: { status: "RUNNING", retryCount: { increment: 1 }, startedAt: now, completedAt: null, failedAt: null, errorMessage: null },
+    });
+    if (!claim.count) return { ok: true, phase: "skipped_already_running", lockKey };
+    row = existing;
+  } else {
+    try {
+      row = await client.deliveryIntervalSchedulerRun.create({
         data: { lockKey, interval: "THANK_YOU", runDate: new Date(`${date}T00:00:00.000Z`), timezone: "America/Denver", expectedLocalTime: "10:00", actualLocalTime: time, delegatedArgs: { task: "order-thank-you", send: params.send !== false } },
       });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return { ok: true, phase: "skipped_already_running", lockKey };
+      throw error;
+    }
+  }
+  let taskResult: Record<string, unknown> | undefined;
   try {
-    const result = await runOrderThankYou({ send: params.send !== false, now });
-    await prisma.deliveryIntervalSchedulerRun.update({ where: { id: row.id }, data: { status: "SUCCESS", completedAt: new Date(), resultSummary: result as unknown as Prisma.InputJsonObject } });
-    return { ok: true, phase: "completed", lockKey, schedulerRunId: row.id, result };
+    const result = taskResult = await (params.run ?? runOrderThankYou)({ send: params.send !== false, now });
+    const executionOutcome = executionResultOutcome(result, "THANK_YOU_SUBMISSION");
+    const ok = outcomeSucceeded(executionOutcome);
+    await client.deliveryIntervalSchedulerRun.update({ where: { id: row.id, status: "RUNNING", retryCount: existing ? existing.retryCount + 1 : 0 }, data: { status: ok ? "SUCCESS" : "FAILED",
+      completedAt: ok ? new Date() : null, failedAt: ok ? null : new Date(),
+      errorMessage: ok ? null : executionOutcome.errorClassifications.join(", ") || executionOutcome.businessOutcome,
+      resultSummary: { ...result, executionOutcome } as unknown as Prisma.InputJsonObject } });
+    return { ok, phase: ok ? "completed" : "failed", lockKey, schedulerRunId: row.id, result, executionOutcome };
   } catch (error) {
     const message = cleanError(error);
-    await prisma.deliveryIntervalSchedulerRun.update({ where: { id: row.id }, data: { status: "FAILED", failedAt: new Date(), errorMessage: message } });
-    throw error;
+    const failure = error instanceof ExecutionResultError ? error : new ExecutionResultError(message, taskResult ?? {}, "THANK_YOU_SUBMISSION");
+    await client.deliveryIntervalSchedulerRun.update({ where: { id: row.id, status: "RUNNING", retryCount: existing ? existing.retryCount + 1 : 0 }, data: { status: "FAILED", failedAt: new Date(), errorMessage: message,
+      resultSummary: failedExecutionResult(failure, "THANK_YOU_SUBMISSION") as unknown as Prisma.InputJsonObject } });
+    throw failure;
   }
 }
 
 export function orderThankYouIsDue(params: { localTime: string; enabled?: string }) {
-  return params.enabled?.trim().toLowerCase() === "true" && params.localTime === "10:00";
+  return params.enabled?.trim().toLowerCase() === "true" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(params.localTime) &&
+    params.localTime >= "10:00" && params.localTime <= "23:59";
 }

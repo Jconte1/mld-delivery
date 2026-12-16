@@ -96,22 +96,6 @@ function validateScheduleAwareness(worker: WorkerModule, scheduler: SchedulerMod
     }).join(",") === "8",
     "Interval 8 should be worker/manual supported when the local time gate is bypassed."
   );
-  assert(
-    worker.isWeeklyStockSyncDue({ weekday: "Sun", localTime: "03:00", env: {} }),
-    "SharePoint stock sync should default to Sunday 03:00 Denver time."
-  );
-  assert(
-    worker.isWeeklyStockSyncDue({ weekday: "Sun", localTime: "03:01", env: {} }),
-    "SharePoint stock sync should catch up after its due minute."
-  );
-  assert(
-    !worker.isWeeklyStockSyncDue({
-      weekday: "Sun",
-      localTime: "03:00",
-      env: { DELIVERY_SHAREPOINT_STOCK_SYNC_ENABLED: "false" },
-    }),
-    "Explicit false should disable weekly SharePoint stock sync."
-  );
 }
 
 async function validateDryRunTick(worker: WorkerModule) {
@@ -251,50 +235,6 @@ async function validateCatchup(worker: WorkerModule, scheduler: SchedulerModule)
   }
 }
 
-async function validateStockRecovery(worker: WorkerModule) {
-  const { SHAREPOINT_STOCK_SOURCES: sources } = await import("../lib/sharepoint-stock/regionalStockLists");
-  const now = new Date("2026-10-07T18:00:00Z");
-  const success = new Map<string, Date | null>([
-    [sources.utah_wyoming, new Date("2026-09-21T18:00:00Z")],
-    [sources.idaho, new Date("2026-10-05T18:00:00Z")],
-    [sources.southwest, null],
-  ]);
-  const calls: string[] = [];
-  let fail = true;
-  const dependencies = {
-    env: { NODE_ENV: "test" as const },
-    latestSuccess: async (source: string) => ({ completedAt: success.get(source) ?? null }),
-    sync: (async (params: { stockListKey?: keyof typeof sources }) => {
-      const key = params.stockListKey!;
-      calls.push(key);
-      if (key === "utah_wyoming" && fail) throw new Error("mock regional failure");
-      success.set(sources[key], now);
-      return { status: "SUCCESS", stockListKey: key, source: sources[key] };
-    }) as NonNullable<NonNullable<Parameters<typeof worker.runWeeklySharePointStockSync>[1]>["sync"]>,
-  };
-  const run = () => worker.runWeeklySharePointStockSync({ todayInDenver: "2026-10-07", now }, dependencies);
-  const first = await run();
-  assert(first.some((r) => r.status === "FAILED"), "Failure must remain visible");
-  assert(calls.join(",") === "utah_wyoming,southwest", "Startup refreshes only stale/missing regions, despite partial failure");
-  fail = false;
-  await run();
-  await run();
-  assert(calls.join(",") === "utah_wyoming,southwest,utah_wyoming", "Restart skips successful regions and recovers failed region");
-  success.set(sources.idaho, new Date("2026-10-03T18:00:00Z"));
-  await run();
-  assert(calls.at(-1) === "idaho", "Fresh but missed weekly deadline must catch up");
-  success.set(sources.idaho, new Date("2026-10-05T18:00:00Z"));
-  await worker.runWeeklySharePointStockSync({ todayInDenver: "2026-10-07", now }, { ...dependencies, env: { NODE_ENV: "test", SHAREPOINT_STOCK_FRESHNESS_DAYS: "1" } });
-  assert(calls.filter((key) => key === "idaho").length === 2, "Custom freshness cutoff remains enforced");
-  await worker.runWeeklySharePointStockSync({ todayInDenver: "2026-10-07", now }, {
-    env: { NODE_ENV: "test", DELIVERY_SHAREPOINT_STOCK_SYNC_ENABLED: "false" },
-    latestSuccess: async () => { throw new Error("Disabled sync must not query"); },
-  });
-  assert(worker.latestStockSyncDeadline(new Date("2026-03-08T09:30:00Z"), dependencies.env) === "2026-03-08T03:00", "Spring DST deadline");
-  assert(worker.latestStockSyncDeadline(new Date("2026-11-01T08:30:00Z"), dependencies.env) === "2026-10-25T03:00", "Repeated fall hour is before weekly deadline");
-  assert(worker.latestStockSyncDeadline(new Date("2026-11-01T10:01:00Z"), dependencies.env) === "2026-11-01T03:00", "Fall DST missed minute deadline");
-}
-
 async function main() {
   const worker = await import("./delivery-notification-worker");
   const scheduler = await import("./run-scheduled-delivery-interval");
@@ -311,7 +251,6 @@ async function main() {
   await validateDryRunTick(worker);
   await validateInjectedScheduler(worker, scheduler);
   await validateCatchup(worker, scheduler);
-  await validateStockRecovery(worker);
 
   console.log(
     "Delivery notification worker validation passed. No provider calls, Acumatica writes, deploys, or production data mutations were performed."

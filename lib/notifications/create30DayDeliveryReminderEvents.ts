@@ -1,3 +1,4 @@
+import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { getDeliveryGroupPaymentEvaluation } from "@/lib/delivery-payment/deliveryGroupPayment";
 import { paymentLifecycleBlockReason } from "./paymentLifecycleEligibility";
 import { getDeliveryGroupReadiness } from "@/lib/delivery-readiness/orderLineReadiness";
@@ -334,6 +335,7 @@ export async function find30DayDeliveryReminderTargetGroups(
       status: true,
       order: {
         select: {
+          lines: notificationWarehouseLinesSelect,
           id: true,
           orderType: true,
           orderNumber: true,
@@ -346,6 +348,7 @@ export async function find30DayDeliveryReminderTargetGroups(
           salespersonNumber: true,
           customerDescription: true,
           locationDescription: true,
+          locationId: true,
           address: {
             select: {
               addressLine1: true,
@@ -485,6 +488,12 @@ export async function createConfirmedDeliveryReminderEvents(
 
   for (const deliveryGroup of deliveryGroups) {
     const order = deliveryGroup.order;
+    const warehouseBlock = orderNotificationWarehouseBlock(order);
+    if (warehouseBlock) {
+      summary.deliveryGroupsSkippedIneligible += 1;
+      addSkippedReason(summary, warehouseBlock);
+      continue;
+    }
     if (!is30DayDeliveryGroupEligible(deliveryGroup)) {
       summary.deliveryGroupsSkippedIneligible += 1;
       continue;
@@ -807,6 +816,7 @@ export async function createConfirmedDeliveryReminderEvents(
     const contactName = formatContactName(order.contact);
     const jobName = formatJobName({
       customerDescription: order.customerDescription,
+      locationId: order.locationId,
       locationDescription: order.locationDescription,
     });
     const jobAddress = safeJobAddress(order.address ?? {});

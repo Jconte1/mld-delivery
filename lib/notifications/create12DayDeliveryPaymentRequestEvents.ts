@@ -1,3 +1,4 @@
+import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { createUnsentEventRecovery, type UnsentEventRecoverySummary } from "./unsentEventRecovery";
 import { paymentLifecycleBlockReason, paymentIsCleared } from "./paymentLifecycleEligibility";
 import { render30DayDeliveryReminderSms, render30DayDeliveryReminderEmail } from "./deliveryReminder30Day";
@@ -377,6 +378,7 @@ export async function find12DayDeliveryPaymentRequestTargetGroups(
       status: true,
       order: {
         select: {
+          lines: notificationWarehouseLinesSelect,
           id: true,
           orderType: true,
           orderNumber: true,
@@ -389,6 +391,7 @@ export async function find12DayDeliveryPaymentRequestTargetGroups(
           salespersonNumber: true,
           customerDescription: true,
           locationDescription: true,
+          locationId: true,
           total: {
             select: {
               paymentTerms: true,
@@ -526,6 +529,12 @@ export async function create12DayDeliveryPaymentRequestEvents(
 
   for (const deliveryGroup of deliveryGroups) {
     const order = deliveryGroup.order;
+    const warehouseBlock = orderNotificationWarehouseBlock(order);
+    if (warehouseBlock) {
+      summary.deliveryGroupsSkippedIneligible += 1;
+      addSkippedReason(summary, warehouseBlock);
+      continue;
+    }
     if (!is12DayDeliveryGroupEligible(deliveryGroup)) {
       summary.deliveryGroupsSkippedIneligible += 1;
       continue;
@@ -787,6 +796,7 @@ export async function create12DayDeliveryPaymentRequestEvents(
     const contactName = formatContactName(order.contact);
     const jobName = formatJobName({
       customerDescription: order.customerDescription,
+      locationId: order.locationId,
       locationDescription: order.locationDescription,
     });
     const jobAddress = safeJobAddress(order.address ?? {});

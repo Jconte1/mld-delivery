@@ -1,3 +1,4 @@
+import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { createUnsentEventRecovery, type UnsentEventRecoverySummary } from "./unsentEventRecovery";
 import { paymentLifecycleBlockReason } from "./paymentLifecycleEligibility";
 import { explicitDeliveryOrderWhere, assertExplicitDeliveryOrders } from "./explicitDeliveryRun";
@@ -505,6 +506,7 @@ export async function find8DayPaymentEnforcementTargetGroups(
       status: true,
       order: {
         select: {
+          lines: notificationWarehouseLinesSelect,
           id: true,
           orderType: true,
           orderNumber: true,
@@ -518,6 +520,7 @@ export async function find8DayPaymentEnforcementTargetGroups(
           customerId: true,
           customerDescription: true,
           locationDescription: true,
+          locationId: true,
           total: {
             select: {
               paymentTerms: true,
@@ -948,6 +951,7 @@ async function createOrReuseCustomerNotificationEvent(params: {
   const contactName = formatContactName(order.contact);
   const jobName = formatJobName({
     customerDescription: order.customerDescription,
+    locationId: order.locationId,
     locationDescription: order.locationDescription,
   });
   const jobAddress = safeJobAddress(order.address ?? {});
@@ -1067,6 +1071,7 @@ async function createInternalSuccessNotification(params: {
   const order = params.deliveryGroup.order;
   const jobName = formatJobName({
     customerDescription: order.customerDescription,
+    locationId: order.locationId,
     locationDescription: order.locationDescription,
   });
   const rendered = render8DayPaymentEnforcementInternalSuccess({
@@ -1111,6 +1116,7 @@ async function createInternalFailureNotification(params: {
   const order = params.deliveryGroup.order;
   const jobName = formatJobName({
     customerDescription: order.customerDescription,
+    locationId: order.locationId,
     locationDescription: order.locationDescription,
   });
   const rendered = render8DayPaymentEnforcementInternalFailure({
@@ -1248,6 +1254,12 @@ export async function create8DayPaymentEnforcementEvents(
 
   for (const deliveryGroup of deliveryGroups) {
     const order = deliveryGroup.order;
+    const warehouseBlock = orderNotificationWarehouseBlock(order);
+    if (warehouseBlock) {
+      summary.deliveryGroupsSkippedIneligible += 1;
+      addSkippedReason(summary, warehouseBlock);
+      continue;
+    }
 
     if (!is8DayDeliveryGroupEligible(deliveryGroup)) {
       summary.deliveryGroupsSkippedIneligible += 1;

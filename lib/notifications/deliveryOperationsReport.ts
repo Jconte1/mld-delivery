@@ -121,7 +121,7 @@ export async function buildDeliveryOperationsReport(reportDate: string, options:
   const report = buildOperationsAudit(input);
   const workbook = await operationsWorkbook(report.sheets);
   if (workbook.length > 2500000) throw new Error("Report workbook exceeds email attachment budget; use --preview export and review locally");
-  const subject = `[MLD Delivery] ${reportDate} recap - ${report.summary.attentionItems ? `${report.summary.attentionItems} attention items` : "No detected failures"}`;
+  const subject = `MLD | Delivery ${reportDate} recap - ${report.summary.attentionItems ? `${report.summary.attentionItems} attention items` : "No detected failures"}`;
   const compactSends = report.sheets.Notifications.map(row => ({ Order: row.Order, Interval: row.Interval, Channel: row.Channel,
     Status: row.Status, "Sent at UTC": row["Sent at UTC"], "Provider accepted": row["Provider accepted"] }));
   const compactIssues = report.sheets.Attention.map(row => ({ Order: row.Order, Interval: row.Interval, Problem: `${row.Category}: ${row.Detail}`, "Next action": row["Next action"] }));

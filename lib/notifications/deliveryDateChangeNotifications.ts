@@ -40,7 +40,7 @@ export async function createDeliveryDateChangeNotification(tx: Transaction, conf
     create: { orderId: confirmation.orderId, orderDeliveryGroupId: confirmation.deliveryGroupId,
       orderType: confirmation.orderType, orderNumber: confirmation.orderNumber, deliveryDate: confirmation.deliveryDate,
       purpose: DATE_CHANGE_NOTIFICATION_PURPOSE, audienceType: "SALESPERSON", status: "PENDING",
-      subject: `Customer Requested Delivery Date Change - ${text(confirmation.orderNumber, 64)}${orderGroup ? ` - ${text(orderGroup, 64)}` : ""}`,
+      subject: `MLD | Customer Requested Delivery Date Change - ${text(confirmation.orderNumber, 64)}${orderGroup ? ` - ${text(orderGroup, 64)}` : ""}`,
       bodyPreview: body.slice(0, 2048), messageSummary: `Customer requested ${dateKey(confirmation.deliveryDate)} -> ${dateKey(confirmation.requestedNewDate)} via ${source}` },
     update: {}, select: { id: true },
   });

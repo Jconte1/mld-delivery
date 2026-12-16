@@ -1,3 +1,4 @@
+import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock, EXCLUDED_WAREHOUSE_REASON } from "./warehouseEligibility";
 import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
 import type { ImportSalesOrdersResult } from "@/lib/erp/importSalesOrders";
 import { groupEvidenceSelect, sharedAttemptEvidence } from "./deliveryNotificationGroupEvidence";
@@ -70,6 +71,7 @@ export const DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS = {
   noActiveDeliveryLines: "no_active_delivery_lines",
   orderNotActive: "order_not_active",
   excludedOrderType: "excluded_order_type",
+  excludedWarehouse: EXCLUDED_WAREHOUSE_REASON,
   customerAlreadyResponded: "customer_already_responded",
   manualReviewAlreadyRequired: "manual_review_already_required",
   confirmationLinkMissing: "confirmation_link_missing",
@@ -136,6 +138,7 @@ type ContactForNotification = {
 };
 
 type DeliveryConfirmationNoResponseOrder = {
+  lines?: Array<{ warehouseId: string | null }>;
   id: string;
   orderType: string;
   orderNumber: string;
@@ -146,6 +149,7 @@ type DeliveryConfirmationNoResponseOrder = {
   salespersonNumber?: string | null;
   customerDescription?: string | null;
   locationDescription?: string | null;
+  locationId?: string | null;
   address?: {
     addressLine1?: string | null;
     addressLine2?: string | null;
@@ -518,6 +522,7 @@ const deliveryConfirmationNoResponseSelect = {
       },
       order: {
         select: {
+          lines: notificationWarehouseLinesSelect,
           id: true,
           orderType: true,
           orderNumber: true,
@@ -528,6 +533,7 @@ const deliveryConfirmationNoResponseSelect = {
               salespersonNumber: true,
           customerDescription: true,
           locationDescription: true,
+          locationId: true,
           address: {
             select: {
               addressLine1: true,
@@ -903,6 +909,8 @@ function candidateStopReason(
 
   const deliveryGroup = confirmation.orderDeliveryGroup;
   const order = deliveryGroup.order;
+  const warehouseBlock = orderNotificationWarehouseBlock(order);
+  if (warehouseBlock) return warehouseBlock;
   if (isExcludedDeliveryOrderType(confirmation.orderType) || isExcludedDeliveryOrderType(order.orderType)) {
     return DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS.excludedOrderType;
   }
@@ -1776,6 +1784,7 @@ function renderCustomerTouchMessages(params: {
   if (params.action === "SEND_INITIAL_CATCH_UP") {
     const jobName = formatJobName({
       customerDescription: order.customerDescription,
+      locationId: order.locationId,
       locationDescription: order.locationDescription,
     });
     const jobAddress = order.address ? formatJobAddress(order.address) : null;
@@ -1793,6 +1802,7 @@ function renderCustomerTouchMessages(params: {
       contactName: contactNameForCandidate(params.candidate),
       buyerGroup: order.buyerGroup,
       customerDescription: order.customerDescription,
+      locationId: order.locationId,
       locationDescription: order.locationDescription,
       jobName,
       jobAddress,
@@ -1806,7 +1816,7 @@ function renderCustomerTouchMessages(params: {
   }
 
   const touchNumber = params.action === "SEND_REMINDER_1" ? 2 : 3;
-  const jobName = formatJobName({ customerDescription: order.customerDescription, locationDescription: order.locationDescription });
+  const jobName = formatJobName({ customerDescription: order.customerDescription, locationId: order.locationId, locationDescription: order.locationDescription });
   const jobAddress = order.address ? formatJobAddress(order.address) : null;
   return {
     smsMessage: render42DaySmsConfirmationReminderMessage({
@@ -1880,6 +1890,8 @@ async function createOrReuseCustomerTouchEvent(params: {
   const candidate = params.candidate;
   const deliveryGroup = candidate.orderDeliveryGroup;
   const order = deliveryGroup.order;
+  const warehouseBlock = orderNotificationWarehouseBlock(order);
+  if (warehouseBlock) return warehouseBlock;
   const touchNumber = params.decision.touchNumber as DeliveryConfirmationNoResponseTouchNumber;
   const reminderTouchKey = customerActionTouchSummaryKey(params.decision.customerAction);
   const followUpCountAfter =
@@ -2188,7 +2200,7 @@ export function render42DayNoResponseSalespersonEmail(params: {
   const messageSummary =
     cleanNotificationText(params.messageSummaryOverride) ??
     `${normalizeNotificationName(params.customerName) ?? "Customer"} did not respond to the 6-week delivery confirmation request after 3 attempts.`;
-  const subject = `Customer Confirmation Missed: ${params.orderNumber} - ${jobName} - ${deliveryDate}`;
+  const subject = `MLD | Customer Confirmation Missed: ${params.orderNumber} - ${jobName} - ${deliveryDate}`;
   const body = [
     `Hello ${salespersonName},`,
     "",
@@ -2286,6 +2298,8 @@ async function createOrReuseSalespersonEscalation(params: {
   const candidate = params.candidate;
   const deliveryGroup = candidate.orderDeliveryGroup;
   const order = deliveryGroup.order;
+  const warehouseBlock = orderNotificationWarehouseBlock(order);
+  if (warehouseBlock) return warehouseBlock;
   const recipient = resolveInternalRecipient(params.salespersonContact);
   const confirmationLink = candidate.linkToken ? buildDeliveryConfirmationLink(candidate.linkToken) : "";
   const rendered = render42DayNoResponseSalespersonEmail({
@@ -2299,6 +2313,7 @@ async function createOrReuseSalespersonEscalation(params: {
     orderNumber: order.orderNumber,
     jobName: formatJobName({
       customerDescription: order.customerDescription,
+      locationId: order.locationId,
       locationDescription: order.locationDescription,
     }),
     jobAddress: order.address ? formatJobAddress(order.address) : null,
@@ -2654,7 +2669,7 @@ async function processReminderCandidate(params: {
     buyerGroup: formatOrderGroup(order.buyerGroup, order.orderType),
     orderNumber: order.orderNumber,
     contactName: contactNameForCandidate(candidate),
-    jobName: formatJobName({ customerDescription: order.customerDescription, locationDescription: order.locationDescription }),
+    jobName: formatJobName({ customerDescription: order.customerDescription, locationId: order.locationId, locationDescription: order.locationDescription }),
     deliveryDate: deliveryGroup.deliveryDate,
     link,
     deliveryAddress: order.address,
@@ -2664,7 +2679,7 @@ async function processReminderCandidate(params: {
     buyerGroup: formatOrderGroup(order.buyerGroup, order.orderType),
     orderNumber: order.orderNumber,
     contactName: contactNameForCandidate(candidate),
-    jobName: formatJobName({ customerDescription: order.customerDescription, locationDescription: order.locationDescription }),
+    jobName: formatJobName({ customerDescription: order.customerDescription, locationId: order.locationId, locationDescription: order.locationDescription }),
     jobAddress: order.address ? formatJobAddress(order.address) : null,
     deliveryDate: deliveryGroup.deliveryDate,
     link,

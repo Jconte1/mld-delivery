@@ -3,6 +3,7 @@ import {
   formatCustomerFriendlyDate,
   formatDeliveryDescription,
   formatOrderGroup,
+  isDefaultNotificationLocation,
   normalizeCustomerDisplayText,
   normalizeNotificationName,
 } from "@/lib/notifications/helpers";
@@ -38,12 +39,13 @@ function safeEmailJobAddress(value: string | null | undefined) {
 function htmlJobName(params: {
   customerDescription?: string | null;
   locationDescription?: string | null;
+  locationId?: string | null;
   jobName: string;
 }) {
   const customerDescription = normalizeCustomerDisplayText(params.customerDescription);
   const locationDescription = normalizeCustomerDisplayText(params.locationDescription);
 
-  if (!locationDescription || locationDescription.toUpperCase() === "MAIN") {
+  if (!locationDescription || isDefaultNotificationLocation(locationDescription, params.locationId)) {
     return `<strong>${escapeHtml(customerDescription ?? params.jobName)}</strong>`;
   }
 
@@ -58,6 +60,7 @@ export function render42DayEmailConfirmationSubject(params: {
   buyerGroup?: string | null;
   customerDescription?: string | null;
   locationDescription?: string | null;
+  locationId?: string | null;
   jobName?: string | null;
   deliveryDate: Date | string;
 }) {
@@ -67,18 +70,18 @@ export function render42DayEmailConfirmationSubject(params: {
   const deliveryDate = formatCustomerFriendlyDate(params.deliveryDate);
 
   if (buyerGroup && hasJobName) {
-    return `ACTION REQUIRED: ${buyerGroup} delivery confirmation: ${jobName} - ${deliveryDate}`;
+    return `MLD | ACTION REQUIRED: ${buyerGroup} delivery confirmation: ${jobName} - ${deliveryDate}`;
   }
 
   if (!buyerGroup && hasJobName) {
-    return `ACTION REQUIRED: Delivery confirmation: ${jobName} - ${deliveryDate}`;
+    return `MLD | ACTION REQUIRED: Delivery confirmation: ${jobName} - ${deliveryDate}`;
   }
 
   if (buyerGroup) {
-    return `ACTION REQUIRED: ${buyerGroup} delivery confirmation - ${deliveryDate}`;
+    return `MLD | ACTION REQUIRED: ${buyerGroup} delivery confirmation - ${deliveryDate}`;
   }
 
-  return `ACTION REQUIRED: Delivery confirmation - ${deliveryDate}`;
+  return `MLD | ACTION REQUIRED: Delivery confirmation - ${deliveryDate}`;
 }
 
 export function render42DayEmailConfirmationBody(params: {
@@ -87,6 +90,7 @@ export function render42DayEmailConfirmationBody(params: {
   buyerGroup?: string | null;
   customerDescription?: string | null;
   locationDescription?: string | null;
+  locationId?: string | null;
   jobName?: string | null;
   jobAddress?: string | null;
   deliveryDate: Date | string;
@@ -130,6 +134,7 @@ export function render42DayEmailConfirmationHtmlBody(params: {
   buyerGroup?: string | null;
   customerDescription?: string | null;
   locationDescription?: string | null;
+  locationId?: string | null;
   jobName?: string | null;
   jobAddress?: string | null;
   deliveryDate: Date | string;
@@ -152,6 +157,7 @@ export function render42DayEmailConfirmationHtmlBody(params: {
     `<p>We are 6 weeks out! Your ${escapeHtml(deliveryDescription)} for ${htmlJobName({
       customerDescription: params.customerDescription,
       locationDescription: params.locationDescription,
+      locationId: params.locationId,
       jobName,
     })} is scheduled for ${escapeHtml(deliveryDate)}.</p>`,
     `<p>Delivery address: <strong>${escapeHtml(jobAddress)}</strong></p>`,
@@ -174,6 +180,7 @@ export function render42DayEmailConfirmationMessage(params: {
   buyerGroup?: string | null;
   customerDescription?: string | null;
   locationDescription?: string | null;
+  locationId?: string | null;
   jobName?: string | null;
   jobAddress?: string | null;
   deliveryDate: Date | string;
@@ -201,8 +208,8 @@ export function render42DayEmailConfirmationReminderSubject(params: {
   touchNumber?: DeliveryConfirmationReminderTouchNumber;
 }) {
   return isFinalDeliveryConfirmationReminder(params.touchNumber)
-    ? `Final Reminder: Please Confirm Your ${formatOrderGroup(params.buyerGroup) ? `${formatOrderGroup(params.buyerGroup)} ` : ""}Delivery for Order ${params.orderNumber}`
-    : `Reminder: Please Confirm Your ${formatOrderGroup(params.buyerGroup) ? `${formatOrderGroup(params.buyerGroup)} ` : ""}Delivery for Order ${params.orderNumber}`;
+    ? `MLD | Final Reminder: Please Confirm Your ${formatOrderGroup(params.buyerGroup) ? `${formatOrderGroup(params.buyerGroup)} ` : ""}Delivery for Order ${params.orderNumber}`
+    : `MLD | Reminder: Please Confirm Your ${formatOrderGroup(params.buyerGroup) ? `${formatOrderGroup(params.buyerGroup)} ` : ""}Delivery for Order ${params.orderNumber}`;
 }
 
 export function render42DayEmailConfirmationReminderBody(params: {

@@ -40,18 +40,18 @@ export function render2DayDeliveryReminderEmailSubject(params: {
   const deliveryDate = formatCustomerFriendlyDate(params.deliveryDate);
 
   if (buyerGroup && jobName && jobName !== "your delivery") {
-    return `Final Delivery Reminder: ${buyerGroup} delivery - ${jobName} - ${deliveryDate}`;
+    return `MLD | Final Delivery Reminder: ${buyerGroup} delivery - ${jobName} - ${deliveryDate}`;
   }
 
   if (!buyerGroup && jobName && jobName !== "your delivery") {
-    return `Final Delivery Reminder: ${jobName} - ${deliveryDate}`;
+    return `MLD | Final Delivery Reminder: ${jobName} - ${deliveryDate}`;
   }
 
   if (buyerGroup) {
-    return `Final Delivery Reminder: ${buyerGroup} delivery - ${deliveryDate}`;
+    return `MLD | Final Delivery Reminder: ${buyerGroup} delivery - ${deliveryDate}`;
   }
 
-  return `Final Delivery Reminder - ${deliveryDate}`;
+  return `MLD | Final Delivery Reminder - ${deliveryDate}`;
 }
 
 export function render2DayNoPaymentSalespersonFooterText(

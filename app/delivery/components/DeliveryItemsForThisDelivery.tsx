@@ -8,22 +8,6 @@ function quantity(value: number | string | { toString(): string } | null | undef
   return Number.isInteger(numeric) ? String(numeric) : numeric.toFixed(2);
 }
 
-function statusClass(status: string | null | undefined) {
-  switch (status) {
-    case "ready":
-    case "complete":
-      return "bg-emerald-50 text-emerald-800 ring-emerald-200";
-    case "eta_pending":
-    case "expected_on_time":
-      return "bg-amber-50 text-amber-800 ring-amber-200";
-    case "backordered":
-    case "partially_allocated":
-      return "bg-rose-50 text-rose-800 ring-rose-200";
-    default:
-      return "bg-zinc-100 text-zinc-700 ring-zinc-200";
-  }
-}
-
 function normalizedItemDisplayText(value: string | null | undefined) {
   return value?.trim().toLowerCase() ?? "";
 }
@@ -55,9 +39,6 @@ export function deliveryItemStatusDisplay(line: OrderLineReadinessSummary) {
 }
 
 function DeliveryItemRow({ line }: { line: OrderLineReadinessSummary }) {
-  const statusDisplay = deliveryItemStatusDisplay(line);
-  const status = statusDisplay === "-" ? null : line.readinessStatus;
-
   return (
     <tr key={line.lineNbr} className="align-top">
       <td className="py-3 pr-4 text-zinc-500">{line.lineNbr}</td>
@@ -67,16 +48,6 @@ function DeliveryItemRow({ line }: { line: OrderLineReadinessSummary }) {
       </td>
       <td className="py-3 pr-4">{quantity(line.orderQty)}</td>
       <td className="py-3 pr-4">{quantity(line.openQty)}</td>
-      <td className="py-3 pr-4">{deliveryItemEtaDisplay(line)}</td>
-      <td className="py-3 pr-4">
-        <span
-          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${statusClass(
-            status
-          )}`}
-        >
-          {statusDisplay}
-        </span>
-      </td>
     </tr>
   );
 }
@@ -84,7 +55,6 @@ function DeliveryItemRow({ line }: { line: OrderLineReadinessSummary }) {
 export function DeliveryItemsForThisDelivery({
   lines,
   includedLineCount,
-  hasActionableIssues,
   availabilityLastUpdatedLabel,
 }: {
   lines: OrderLineReadinessSummary[];
@@ -98,12 +68,11 @@ export function DeliveryItemsForThisDelivery({
         <div>
           <h2 className="text-lg font-semibold">Items For This Delivery</h2>
           <p className="mt-1 text-sm text-zinc-600">
-            {includedLineCount} included lines,{" "}
-            {hasActionableIssues ? "some items need review" : "items look ready or complete"}.
+            {includedLineCount} included lines.
           </p>
           {availabilityLastUpdatedLabel ? (
             <p className="mt-2 text-xs text-zinc-500">
-              Product availability and ETA information last updated:{" "}
+              Product information last updated:{" "}
               {availabilityLastUpdatedLabel}
             </p>
           ) : null}
@@ -117,8 +86,6 @@ export function DeliveryItemsForThisDelivery({
               <th className="py-3 pr-4 font-medium">Item</th>
               <th className="py-3 pr-4 font-medium">Qty</th>
               <th className="py-3 pr-4 font-medium">Open</th>
-              <th className="py-3 pr-4 font-medium">ETA</th>
-              <th className="py-3 pr-4 font-medium">Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-100">

@@ -1,10 +1,4 @@
 import type { Prisma } from "@/lib/generated/prisma/client";
-import {
-  externalStockMatchesLine,
-  getFreshExternalStockMatchesForLines,
-} from "@/lib/sharepoint-stock/externalStockReadiness";
-import { normalizeStockInventoryId } from "@/lib/sharepoint-stock/stockInventoryNormalization";
-
 export type AllocationStatus =
   | "ignored"
   | "complete"
@@ -299,12 +293,7 @@ export function summarizeDeliveryGroupReadiness(params: {
     throw new Error(`Invalid delivery date: ${String(params.deliveryDate)}`);
   }
 
-  const lines = params.lines.map((line) =>
-    applyExternalStockReadiness(
-      classifyOrderLineReadiness(line, deliveryDate),
-      params.externalStockReadyInventoryIds
-    )
-  );
+  const lines = params.lines.map((line) => classifyOrderLineReadiness(line, deliveryDate));
   const totals = emptyReadinessTotals();
   for (const line of lines) {
     totals[line.readinessStatus] += 1;
@@ -336,48 +325,12 @@ export function summarizeDeliveryGroupReadiness(params: {
   };
 }
 
-function isDeliverableStockReadinessLine(line: {
-  itemType: string | null;
-  inventoryId: string | null;
-}) {
-  return line.itemType?.trim().toUpperCase() === "F" && Boolean(normalizeStockInventoryId(line.inventoryId));
-}
-
-function externalStockReadinessMatches(
-  line: { itemType: string | null; inventoryId: string | null; warehouseId?: string | null },
-  externalStockReadyInventoryIds: Set<string> | undefined
-) {
-  if (!externalStockReadyInventoryIds || !isDeliverableStockReadinessLine(line)) return false;
-  return externalStockMatchesLine(externalStockReadyInventoryIds, line);
-}
-
-function applyExternalStockReadiness(
-  line: OrderLineReadinessSummary,
-  externalStockReadyInventoryIds: Set<string> | undefined
-): OrderLineReadinessSummary {
-  const matched = externalStockReadinessMatches(line, externalStockReadyInventoryIds);
-  if (!matched || line.readinessStatus === "complete") {
-    return {
-      ...line,
-      readinessStatusBeforeExternalStock: null,
-      externalStockReadinessMatched: matched,
-    };
-  }
-
-  return {
-    ...line,
-    readinessStatusBeforeExternalStock: line.readinessStatus,
-    readinessStatus: "ready",
-    displayStatus: READINESS_STATUS_LABELS.ready,
-    externalStockReadinessMatched: true,
-  };
-}
-
 export async function getDeliveryGroupReadiness(
   orderDeliveryGroupId: string,
   client?: ReadinessPrismaClient,
   options: DeliveryGroupReadinessOptions = {}
 ): Promise<DeliveryGroupReadinessResult> {
+  void options;
   const db = await getReadinessPrisma(client);
   const deliveryGroup = await db.orderDeliveryGroup.findUnique({
     where: { id: orderDeliveryGroupId },
@@ -428,13 +381,6 @@ export async function getDeliveryGroupReadiness(
   const lines = deliveryGroup.deliveryGroupLines
     .map((membership) => membership.orderLine)
     .filter((line): line is NonNullable<typeof line> => Boolean(line));
-  const externalStockReadyInventoryIds =
-    options.applyExternalStockReadiness === false
-      ? new Set<string>()
-      : await getFreshExternalStockMatchesForLines(
-          lines.filter(isDeliverableStockReadinessLine)
-        );
-
   return summarizeDeliveryGroupReadiness({
     orderDeliveryGroupId: deliveryGroup.id,
     orderId: deliveryGroup.orderId,
@@ -442,7 +388,6 @@ export async function getDeliveryGroupReadiness(
     orderNumber: deliveryGroup.orderNumber,
     deliveryDate: deliveryGroup.deliveryDate,
     lines,
-    externalStockReadyInventoryIds,
   });
 }
 

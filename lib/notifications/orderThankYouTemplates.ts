@@ -1,7 +1,8 @@
 import { getSalespersonContactDisplay, appendSalespersonSmsContact, renderSalespersonContactText, type SalespersonContactInput } from "./salespersonContactDisplay";
-import { formatJobName, formatOrderGroup } from "./helpers";
+import { formatJobName, formatOrderGroup, isDefaultNotificationLocation } from "./helpers";
 
 const BRAND_COLOR = "#111827";
+const THANK_YOU_SUBJECT = "MLD | Thank You for your Purchase!";
 
 function escapeHtml(value: unknown) {
   return String(value ?? "")
@@ -34,6 +35,8 @@ export function renderDeliveryThankYou(params: {
   buyerGroup?: string | null;
   customerName?: string | null;
   locationName?: string | null;
+  locationId?: string | null;
+  deliveryAddress?: string | null;
   requestedDeliveryDate: Date | null;
   salespersonContact?: SalespersonContactInput | null;
 }) {
@@ -41,7 +44,7 @@ export function renderDeliveryThankYou(params: {
   const orderType = String(params.orderType || "").trim().toUpperCase();
   const category = formatOrderGroup(params.buyerGroup, orderType);
   const jobName = params.customerName?.trim() || params.locationName?.trim()
-    ? formatJobName({ customerDescription: params.customerName, locationDescription: params.locationName }) : null;
+    ? formatJobName({ customerDescription: params.customerName, locationDescription: params.locationName, locationId: params.locationId }) : null;
   const orderDescription = `${category ? `${category} order` : "order"} #${params.orderNumber}${jobName ? ` for ${jobName}` : ""}`;
   const nextStep = "We will send reminders as your delivery approaches.";
   const salesperson = getSalespersonContactDisplay(params.salespersonContact);
@@ -49,21 +52,26 @@ export function renderDeliveryThankYou(params: {
     ? `If you have questions, please contact ${salesperson.targetText}.`
     : "If you have questions, please contact your salesperson.";
   const dateLine = date ? `\n\nCurrent requested delivery date: ${date}.` : "";
-  const text = `MLD: Thank you for your purchase!\n\nYour ${orderDescription} has been received.${dateLine}\n\n${nextStep}\n\nReply STOP to opt out.`;
+  const address = params.deliveryAddress?.trim();
+  const addressLine = address ? `\n\nDelivery address: ${address}` : "";
+  const text = `MLD: Thank you for your purchase!\n\nYour ${orderDescription} has been received.${addressLine}${dateLine}\n\n${nextStep}\n\nReply STOP to opt out.`;
   const dateHtml = date
     ? `<p style="font-size:14px"><strong>Current requested delivery date</strong><br>${escapeHtml(date)}</p>`
     : "";
+  const addressHtml = address
+    ? `<p style="font-size:14px"><strong>Delivery address</strong><br>${escapeHtml(address)}</p>` : "";
   return {
-    subject: `MLD | ${category ? `${category} ` : ""}Order ${params.orderNumber} | Thank you for your purchase!`,
+    subject: THANK_YOU_SUBJECT,
     textBody: appendSalespersonSmsContact(text, renderSalespersonContactText(params.salespersonContact)),
     emailTextBody: ["Thank you for your purchase!", "", `We have received your ${orderDescription}.`, "",
+      ...(address ? ["Delivery address", address, ""] : []),
       ...(date ? ["Current requested delivery date", date, ""] : []),
       "What happens next", nextStep, "", contactText, "", "This is an automated message from MLD."].join("\n"),
     htmlBody: emailShell({
       title: "Thank you for your purchase!",
       preheader: `Order ${params.orderNumber} has been received.`,
       contactText,
-      content: `<p style="font-size:15px;line-height:1.6">We have received your ${escapeHtml(orderDescription)}.</p>${dateHtml}<h2 style="font-size:16px;margin:22px 0 8px">What happens next</h2><p style="font-size:15px;line-height:1.6">${escapeHtml(nextStep)}</p>`,
+      content: `<p style="font-size:15px;line-height:1.6">We have received your ${escapeHtml(orderDescription)}.</p>${addressHtml}${dateHtml}<h2 style="font-size:16px;margin:22px 0 8px">What happens next</h2><p style="font-size:15px;line-height:1.6">${escapeHtml(nextStep)}</p>`,
     }),
   };
 }
@@ -74,21 +82,19 @@ export function renderWillCallThankYou(params: {
   buyerGroup?: string | null;
   customerName?: string | null;
   locationName?: string | null;
+  locationId?: string | null;
   salespersonContact?: SalespersonContactInput | null;
 }) {
   const orderType = String(params.orderType || "").trim().toUpperCase();
   const orderGroup = formatOrderGroup(params.buyerGroup, orderType) || "Order";
   const customer = String(params.customerName || "Customer").trim();
   const location = String(params.locationName || "").trim();
-  const includeLocation = location && !["MAIN", "PRIMARY LOCATION"].includes(location.toUpperCase());
+  const includeLocation = !isDefaultNotificationLocation(location, params.locationId);
   const orderDescription = `${orderGroup} order #${params.orderNumber} for ${customer}${includeLocation ? ` / ${location}` : ""}`;
   const nextStep = "We will let you know when your order is ready for pickup.";
   const text = `MLD: Thank you for your purchase!\n\nYour ${orderDescription} has been received.\n\n${nextStep}\n\nReply STOP to opt out.`;
-  const subject = [orderGroup, params.orderNumber, customer, includeLocation ? location : null]
-    .filter(Boolean)
-    .join(" | ");
   return {
-    subject,
+    subject: THANK_YOU_SUBJECT,
     textBody: appendSalespersonSmsContact(text, renderSalespersonContactText(params.salespersonContact)),
     emailTextBody: ["Thank you for your purchase!", "", `Your ${orderDescription} has been received.`, "", nextStep, "",
       renderSalespersonContactText(params.salespersonContact), "", "This is an automated message from MLD."].join("\n"),

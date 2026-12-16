@@ -1,9 +1,4 @@
 import { NotificationIntervalType, type Prisma } from "@/lib/generated/prisma/client";
-import {
-  externalStockMatchesLine,
-  getFreshExternalStockMatchesForLines,
-} from "@/lib/sharepoint-stock/externalStockReadiness";
-
 export type PaymentApplicabilityStatus =
   | "not_applicable_terms"
   | "no_meaningful_balance_due"
@@ -343,14 +338,6 @@ function lineIsDeliverableStock(line: DeliveryPaymentLineInput) {
   return line.itemType === DELIVERABLE_STOCK_ITEM_TYPE;
 }
 
-function lineHasExternalStockReadinessMatch(
-  line: DeliveryPaymentLineInput,
-  externalStockReadyInventoryIds: Set<string> | undefined
-) {
-  if (!externalStockReadyInventoryIds || !lineIsDeliverableStock(line)) return false;
-  return externalStockMatchesLine(externalStockReadyInventoryIds, line);
-}
-
 function lineBelongsToCurrentDeliveryGroup(params: {
   line: DeliveryPaymentLineInput;
   deliveryDate: string;
@@ -390,7 +377,6 @@ function freightDeliveryOpenAmount(line: DeliveryPaymentLineInput) {
 
 function payableStockQuantity(params: {
   line: DeliveryPaymentLineInput;
-  externalStockReadinessMatched: boolean;
 }) {
   const { line } = params;
   if (!lineIsDeliverableStock(line)) return { quantity: ZERO, reason: "not_deliverable_stock" };
@@ -400,10 +386,6 @@ function payableStockQuantity(params: {
 
   const openQty = parseScaledDecimal(line.openQty) ?? ZERO;
   if (openQty <= ZERO) return { quantity: ZERO, reason: "non_positive_open_qty" };
-
-  if (params.externalStockReadinessMatched) {
-    return { quantity: openQty, reason: null };
-  }
 
   const readinessStatus = normalizedStatus(line.readinessStatus);
   if (!readinessStatus || !PAYABLE_STOCK_READINESS_STATUSES.has(readinessStatus)) {
@@ -455,7 +437,6 @@ export function evaluateDeliveryGroupPayment(
   const activeOrderLineIds = input.activeOrderLineIds
     ? new Set(input.activeOrderLineIds.filter(Boolean))
     : null;
-  const externalStockReadyInventoryIds = input.externalStockReadyInventoryIds;
   const currentFreightAllocationLineIds = new Set(
     (input.freightDeliveryChargeAllocations ?? [])
       .filter((allocation) => allocation.orderDeliveryGroupId === input.orderDeliveryGroupId)
@@ -523,9 +504,7 @@ export function evaluateDeliveryGroupPayment(
       activeOrderLineIds,
     });
     const isStock = lineIsDeliverableStock(line);
-    const externalStockReadinessMatched =
-      includedInCurrentDeliveryGroup &&
-      lineHasExternalStockReadinessMatch(line, externalStockReadyInventoryIds);
+    const externalStockReadinessMatched = false;
     const isFreightDeliveryCharge = isFreightDeliveryChargeLine(line);
     const isRelevantForPaymentBasis = isStock;
     const taxRate = isRelevantForPaymentBasis
@@ -556,7 +535,6 @@ export function evaluateDeliveryGroupPayment(
     const lineCompletedMerchandiseValue = multiplyScaled(price, completedQty);
     const stockQuantity = payableStockQuantity({
       line,
-      externalStockReadinessMatched,
     });
     const payableQuantity =
       includedInCurrentDeliveryGroup && stockQuantity.reason === null
@@ -711,7 +689,7 @@ export function evaluateDeliveryGroupPayment(
   const calculationWarnings: string[] = [];
   const hasDeliverableItems = lineEvaluations.some(line => line.includedInCurrentDeliveryGroup &&
     line.itemType === DELIVERABLE_STOCK_ITEM_TYPE && (parseScaledDecimal(line.openQty) ?? ZERO) > ZERO &&
-    (line.externalStockReadinessMatched || line.readinessStatus === "ready" ||
+    (line.readinessStatus === "ready" ||
       line.readinessStatus === "expected_on_time" || (line.readinessStatus === "partially_allocated" &&
         (parseScaledDecimal(line.activeAllocatedQty) ?? ZERO) > ZERO)));
 
@@ -825,29 +803,6 @@ async function inputWithFreightDeliveryAllocations(
   return inputFromDeliveryGroup(deliveryGroup);
 }
 
-async function inputWithExternalStockReadiness(
-  input: DeliveryGroupPaymentInput
-): Promise<DeliveryGroupPaymentInput> {
-  const activeOrderLineIds = input.activeOrderLineIds
-    ? new Set(input.activeOrderLineIds.filter(Boolean))
-    : null;
-  const stockLines = input.lines
-    .filter((line) =>
-      lineBelongsToCurrentDeliveryGroup({
-        line,
-        deliveryDate: dateKey(input.deliveryDate) ?? "",
-        activeOrderLineIds,
-      })
-    )
-    .filter(lineIsDeliverableStock);
-
-  return {
-    ...input,
-    externalStockReadyInventoryIds:
-      await getFreshExternalStockMatchesForLines(stockLines),
-  };
-}
-
 async function getDeliveryGroupWithPaymentData(
   deliveryGroupId: string,
   client?: DeliveryPaymentPrismaClient
@@ -898,9 +853,7 @@ export async function getDeliveryGroupPaymentEvaluation(
   }
 
   return evaluateDeliveryGroupPayment(
-    await inputWithExternalStockReadiness(
-      await inputWithFreightDeliveryAllocations(deliveryGroup, db, options)
-    )
+    await inputWithFreightDeliveryAllocations(deliveryGroup, db, options)
   );
 }
 
@@ -953,9 +906,7 @@ export async function getDeliveryGroupPaymentEvaluationByOrderDate(
   }
 
   return evaluateDeliveryGroupPayment(
-    await inputWithExternalStockReadiness(
-      await inputWithFreightDeliveryAllocations(deliveryGroup, db, options)
-    )
+    await inputWithFreightDeliveryAllocations(deliveryGroup, db, options)
   );
 }
 
@@ -1008,7 +959,7 @@ export async function getOrderPaymentEvaluations(
   return Promise.all(
     order.deliveryGroups.map(async (deliveryGroup) =>
       evaluateDeliveryGroupPayment(
-        await inputWithExternalStockReadiness({
+        {
           orderDeliveryGroupId: deliveryGroup.id,
           orderId: order.id,
           orderType: order.orderType,
@@ -1024,7 +975,7 @@ export async function getOrderPaymentEvaluations(
             .map((line) => line.orderLineId)
             .filter((orderLineId): orderLineId is string => Boolean(orderLineId)),
           freightDeliveryChargeAllocations: order.deliveryGroupPaymentChargeAllocations,
-        })
+        }
       )
     )
   );

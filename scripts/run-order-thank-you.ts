@@ -20,7 +20,8 @@ async function main() {
     orderType,
     orderNumber,
   });
-  console.log(JSON.stringify({ ok: true, mode: preview ? "preview" : "send", ...result }, null, 2));
+  console.log(JSON.stringify({ mode: preview ? "preview" : "send", ...result }, null, 2));
+  if (!result.ok) process.exitCode = 1;
 }
 
 main()

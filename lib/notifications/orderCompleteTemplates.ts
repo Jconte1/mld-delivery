@@ -8,5 +8,5 @@ export function renderOrderComplete(order: OrderCompleteCandidate & { buyerGroup
   const description = group ? `${group} order` : "order";
   const body = `MLD: Your ${description} ${reference} is complete. Thank you for choosing MLD.`;
   const textBody = channel === "SMS" ? withSmsOptOutFooter(body) : body;
-  return { subject: `MLD ${description} ${reference} is complete`, textBody };
+  return { subject: `MLD | ${description} ${reference} is complete`, textBody };
 }

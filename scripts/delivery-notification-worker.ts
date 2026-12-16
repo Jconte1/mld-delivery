@@ -4,7 +4,6 @@ import {
   DEFAULT_DELIVERY_SCHEDULER_TIMEZONE,
   denverDateTimeParts,
   isScheduledInterval,
-  normalizeLocalTime,
   runScheduledDeliveryInterval,
   type DeliveryScheduledInterval,
   type DeliveryScheduledIntervalTaskPayload,
@@ -25,17 +24,8 @@ import {
   normalizeDeliveryOrderScope,
 } from "../lib/notifications/orderScope";
 import { prisma } from "../lib/prisma";
-import { syncSharePointStockItems } from "../lib/sharepoint-stock/syncSharepointStockItems";
-import { getSharePointStockFreshnessDays } from "../lib/sharepoint-stock/externalStockReadiness";
-import {
-  SHAREPOINT_STOCK_LIST_KEYS,
-  SHAREPOINT_STOCK_SOURCES,
-} from "../lib/sharepoint-stock/regionalStockLists";
-
 const DEFAULT_WORKER_INTERVAL_MS = 60_000;
 const NO_RESPONSE_INTERVAL = "39";
-const DEFAULT_STOCK_SYNC_WEEKDAY = "Sun";
-const DEFAULT_STOCK_SYNC_LOCAL_TIME = "03:00";
 
 type WorkerChannel = "sms" | "email" | "both";
 
@@ -219,68 +209,6 @@ export function dueIntervalsForLocalTime(params: {
   return params.intervals.filter(
     (interval) => DELIVERY_INTERVAL_SCHEDULE[interval].expectedLocalTime <= params.localTime
   );
-}
-
-export function isWeeklyStockSyncDue(params: {
-  weekday: string;
-  localTime: string;
-  env?: Record<string, string | undefined>;
-}) {
-  const env = params.env ?? process.env;
-  if (env.DELIVERY_SHAREPOINT_STOCK_SYNC_ENABLED?.trim().toLowerCase() === "false") return false;
-  const expectedWeekday = env.DELIVERY_SHAREPOINT_STOCK_SYNC_WEEKDAY?.trim() || DEFAULT_STOCK_SYNC_WEEKDAY;
-  const expectedTime = env.DELIVERY_SHAREPOINT_STOCK_SYNC_LOCAL_TIME?.trim() || DEFAULT_STOCK_SYNC_LOCAL_TIME;
-  return params.weekday === expectedWeekday && params.localTime >= expectedTime;
-}
-
-export function latestStockSyncDeadline(now: Date, env: NodeJS.ProcessEnv = process.env) {
-  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const weekday = weekdays.indexOf(env.DELIVERY_SHAREPOINT_STOCK_SYNC_WEEKDAY?.trim() || DEFAULT_STOCK_SYNC_WEEKDAY);
-  if (weekday < 0) throw new Error("Invalid DELIVERY_SHAREPOINT_STOCK_SYNC_WEEKDAY");
-  const time = normalizeLocalTime(env.DELIVERY_SHAREPOINT_STOCK_SYNC_LOCAL_TIME?.trim() || DEFAULT_STOCK_SYNC_LOCAL_TIME);
-  const local = denverDateTimeParts(now);
-  const calendarDate = new Date(`${local.date}T00:00:00Z`);
-  let daysBack = (calendarDate.getUTCDay() - weekday + 7) % 7;
-  if (daysBack === 0 && local.time < time) daysBack = 7;
-  calendarDate.setUTCDate(calendarDate.getUTCDate() - daysBack);
-  return `${calendarDate.toISOString().slice(0, 10)}T${time}`;
-}
-
-export async function runWeeklySharePointStockSync(params: {
-  todayInDenver: string;
-  now?: Date;
-}, dependencies: {
-  env?: NodeJS.ProcessEnv;
-  latestSuccess?: (source: string) => Promise<{ completedAt: Date | null } | null>;
-  sync?: typeof syncSharePointStockItems;
-} = {}) {
-  const now = params.now ?? new Date();
-  const env = dependencies.env ?? process.env;
-  if (env.DELIVERY_SHAREPOINT_STOCK_SYNC_ENABLED?.trim().toLowerCase() === "false") return [];
-  const deadline = latestStockSyncDeadline(now, env);
-  const results = [];
-  for (const stockListKey of SHAREPOINT_STOCK_LIST_KEYS) {
-    const source = SHAREPOINT_STOCK_SOURCES[stockListKey];
-    const latest = await (dependencies.latestSuccess ?? ((source: string) => prisma.sharePointStockSyncRun.findFirst({
-      where: { source, status: "SUCCESS" },
-      orderBy: [{ completedAt: "desc" }, { startedAt: "desc" }],
-      select: { completedAt: true },
-    })))(source);
-    const completed = latest?.completedAt;
-    const local = completed ? denverDateTimeParts(completed) : null;
-    if (completed && local && completed <= now &&
-        completed.getTime() >= now.getTime() - getSharePointStockFreshnessDays(env) * 86_400_000 &&
-        `${local.date}T${local.time}` >= deadline) {
-      results.push({ stockListKey, source, status: "SKIPPED_FRESH_CURRENT_WEEK" });
-      continue;
-    }
-    try {
-      results.push(await (dependencies.sync ?? syncSharePointStockItems)({ stockListKey, now }));
-    } catch (error) {
-      results.push({ stockListKey, source, status: "FAILED", error: error instanceof Error ? error.message.slice(0, 1000) : String(error).slice(0, 1000) });
-    }
-  }
-  return results;
 }
 
 function intervalDays(interval: DeliveryScheduledInterval) {
@@ -483,16 +411,6 @@ async function main() {
     ? { orderType: options.orderType, orderNumber: options.orderNumber } : undefined;
 
   do {
-    // Check persisted regional success on startup and subsequent polls, before notifications.
-    if (!options.interval && !options.dryRun && !options.once) {
-      try {
-        const stockNow = new Date();
-        const results = await runWeeklySharePointStockSync({ todayInDenver: denverDateTimeParts(stockNow).date, now: stockNow });
-        log(results.every((result) => result.status !== "FAILED") ? "info" : "error", "delivery_sharepoint_stock_sync_result", { results });
-      } catch (error) {
-        log("error", "delivery_sharepoint_stock_sync_failed", { error: error instanceof Error ? error.message.slice(0, 1000) : String(error).slice(0, 1000) });
-      }
-    }
     const now = new Date();
     if (!options.dryRun) {
       try {

@@ -1,3 +1,4 @@
+import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { currentCustomerPaymentAmount } from "./customerPaymentPresentation";
 import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
 import { recordTwilioSmsOptOutFailure, supportsSmsConsentSync } from "./smsConsentSync";
@@ -221,6 +222,7 @@ const notificationEventInclude = {
   },
   order: {
     select: {
+      lines: notificationWarehouseLinesSelect,
       contact: { select: recipientContactSelect },
       deliveryContact: { select: recipientContactSelect },
       deliveryContactId: true,
@@ -239,6 +241,7 @@ const notificationEventInclude = {
       buyerGroup: true,
       customerDescription: true,
       locationDescription: true,
+      locationId: true,
       salespersonNumber: true,
       address: {
         select: {
@@ -753,6 +756,8 @@ function currentDispatchSafetyBlockReason(params: {
   forceContactEligibility: boolean;
 }) {
   const event = params.event;
+  const warehouseBlock = orderNotificationWarehouseBlock(event.order);
+  if (warehouseBlock) return warehouseBlock;
 
   if (isExcludedDeliveryOrderType(event.orderType) || isExcludedDeliveryOrderType(event.order.orderType)) {
     return "excluded_order_type";
@@ -827,6 +832,7 @@ function commonRenderParams(event: DispatchNotificationEvent) {
   const contactName = formatContactName(event.contact);
   const jobName = formatJobName({
     customerDescription: order.customerDescription,
+    locationId: order.locationId,
     locationDescription: order.locationDescription,
   });
   const jobAddress = formatJobAddress(order.address ?? {}) || "the job site";
@@ -978,6 +984,7 @@ async function renderForChannelContent(params: {
     const rendered = render42DayEmailConfirmationMessage({
       ...common,
       customerDescription: event.order.customerDescription,
+      locationId: event.order.locationId,
       locationDescription: event.order.locationDescription,
       link,
       paymentReminderApplies: false,
@@ -1375,7 +1382,7 @@ async function callProvider(params: {
 
   return params.provider.sendEmail({
     to: params.recipient,
-    subject: params.rendered.subject ?? "Delivery notification",
+    subject: params.rendered.subject ?? "MLD | Delivery notification",
     textBody: params.rendered.textBody,
     htmlBody: params.rendered.htmlBody,
   });
@@ -2054,9 +2061,9 @@ export async function dispatchGroupedDeliveryNotifications(options: DispatchDeli
         }).filter(Boolean))].join(" / ") || null;
         const combined = await renderForChannel({ event: { ...event, order: { ...event.order, buyerGroup }, orderNumber: group.members.map(m => m.orderNumber).join(", ") },
           channel: first.channel, client, groupedContactText, groupLink: groupToken ? buildDeliveryNotificationGroupLink(groupToken) : undefined });
-        return { subject: combined.subject ?? `MLD delivery: ${report.orders.join(", ")}`, body: combined.textBody };
+        return { subject: combined.subject ?? `MLD | delivery: ${report.orders.join(", ")}`, body: combined.textBody };
       }
-      const subject = `MLD ${[...new Set(group.members.map(member => {
+      const subject = `MLD | ${[...new Set(group.members.map(member => {
         const order = prepared.events.find(e => e.id === member.eventId)!.order;
         return formatOrderGroup(order.buyerGroup, order.orderType);
       }).filter(Boolean))].join(" / ")} delivery reminder: ${report.orders.join(", ")}`;

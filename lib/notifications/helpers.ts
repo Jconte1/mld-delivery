@@ -324,14 +324,21 @@ export function buildNotificationDedupeKey(params: {
   ].join(":");
 }
 
+export function isDefaultNotificationLocation(locationDescription?: string | null, locationId?: string | null) {
+  const id = String(locationId ?? "").trim().toUpperCase();
+  const description = String(locationDescription ?? "").trim().toUpperCase();
+  return id === "MAIN" || !description || ["MAIN", "PRIMARY LOCATION"].includes(description);
+}
+
 export function formatJobName(params: {
   customerDescription?: string | null;
   locationDescription?: string | null;
+  locationId?: string | null;
 }) {
   const customerDescription = normalizeCustomerDisplayText(params.customerDescription);
   const locationDescription = normalizeCustomerDisplayText(params.locationDescription);
 
-  if (!locationDescription || locationDescription.toUpperCase() === "MAIN") {
+  if (!locationDescription || isDefaultNotificationLocation(locationDescription, params.locationId)) {
     return customerDescription ?? "your delivery";
   }
 
@@ -514,7 +521,7 @@ export function buildDeliveryReminderMessage(params: {
 }
 
 export function buildDeliveryReminderEmailSubject(deliveryDate: Date | string) {
-  return `Delivery reminder for ${formatCustomerFriendlyDate(deliveryDate)}`;
+  return `MLD | Delivery reminder for ${formatCustomerFriendlyDate(deliveryDate)}`;
 }
 
 export function renderDeliveryReminderEmailSubject(params: {
@@ -527,16 +534,16 @@ export function renderDeliveryReminderEmailSubject(params: {
   const deliveryDate = formatCustomerFriendlyDate(params.deliveryDate);
 
   if (buyerGroup && jobName && jobName !== "your delivery") {
-    return `${buyerGroup} delivery reminder: ${jobName} - ${deliveryDate}`;
+    return `MLD | ${buyerGroup} delivery reminder: ${jobName} - ${deliveryDate}`;
   }
 
   if (!buyerGroup && jobName && jobName !== "your delivery") {
-    return `Delivery reminder: ${jobName} - ${deliveryDate}`;
+    return `MLD | Delivery reminder: ${jobName} - ${deliveryDate}`;
   }
 
   if (buyerGroup) {
-    return `${buyerGroup} delivery reminder - ${deliveryDate}`;
+    return `MLD | ${buyerGroup} delivery reminder - ${deliveryDate}`;
   }
 
-  return `Delivery reminder - ${deliveryDate}`;
+  return `MLD | Delivery reminder - ${deliveryDate}`;
 }

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { selectNotificationChannel } from "../lib/notifications/helpers";
+import { selectNotificationChannel, formatJobName } from "../lib/notifications/helpers";
 
 import { OrderThankYouClassification } from "../lib/generated/prisma/client";
 import {
   classifyThankYouShipVia,
   orderThankYouIsDue,
   parseThankYouCandidate,
+  thankYouOrderTypeIsExcluded,
+  thankYouDeliveryDisplay,
 } from "../lib/notifications/orderThankYou";
+import { DEFAULT_EXCLUDED_ORDER_TYPES } from "../lib/acumatica/client/acumaticaClient";
 import {
   renderDeliveryThankYou,
   renderWillCallThankYou,
@@ -33,6 +36,16 @@ function main() {
   assert.equal(classifyThankYouShipVia("WILL CALL JX"), OrderThankYouClassification.WILL_CALL);
   assert.equal(classifyThankYouShipVia("TRANS JACKSON"), OrderThankYouClassification.WILL_CALL);
   assert.equal(classifyThankYouShipVia("UNKNOWN"), null);
+  assert.equal(classifyThankYouShipVia("WILL CALL SL"), OrderThankYouClassification.WILL_CALL);
+  assert.equal(parseThankYouCandidate({ OrderType: "SO", OrderNbr: "FIXTURE", ThankYouSent: true })?.thankYouAlreadySent, true);
+  assert.equal(parseThankYouCandidate({ OrderType: "SO", OrderNbr: "FIXTURE", ThankYouSent: null })?.thankYouAlreadySent, false);
+  for (const type of DEFAULT_EXCLUDED_ORDER_TYPES) {
+    assert.equal(thankYouOrderTypeIsExcluded(type, OrderThankYouClassification.DELIVERY), true);
+    assert.equal(thankYouOrderTypeIsExcluded(type, OrderThankYouClassification.WILL_CALL), type !== "HW");
+  }
+  assert.equal(thankYouOrderTypeIsExcluded(" hw ", OrderThankYouClassification.WILL_CALL), false);
+  assert.equal(thankYouOrderTypeIsExcluded("AF", OrderThankYouClassification.WILL_CALL), true);
+  assert.equal(thankYouOrderTypeIsExcluded("SO", OrderThankYouClassification.DELIVERY), false);
 
   const standard = renderDeliveryThankYou({
     orderNumber: "SO12345",
@@ -44,6 +57,7 @@ function main() {
       salespersonPhone: "8015550142", isActive: true },
   });
   assert.match(standard.textBody, /send reminders as your delivery approaches/i);
+  assert.equal(standard.subject, "MLD | Thank You for your Purchase!");
   assert.doesNotMatch(standard.textBody, /six weeks|confirm your delivery date|later date/i);
   assert.match(standard.textBody, /Reply STOP to opt out/);
   assert.match(standard.textBody, /Tuesday, November 3, 2026/);
@@ -57,6 +71,33 @@ function main() {
     assert.doesNotMatch(body, /six weeks|confirm the date|later date|Reply STOP/i);
   }
   assert.match(standard.emailTextBody, /What happens next\nWe will send reminders/);
+
+  for (const locationId of ["MAIN", " main ", null]) {
+    const message = renderDeliveryThankYou({ orderNumber: "SO38056", orderType: "SO",
+      customerName: "Ben Devenport Construction", locationName: "Primary Location", locationId,
+      deliveryAddress: "2345 S Main Street, Salt Lake City UT 84109",
+      requestedDeliveryDate: new Date("2026-12-10T00:00:00Z") });
+    for (const body of [message.textBody, message.emailTextBody, message.htmlBody]) {
+      assert.doesNotMatch(body, /Primary Location/);
+      assert.match(body, /Ben Devenport Construction/);
+      assert.match(body, /2345 S Main Street, Salt Lake City UT 84109/);
+      assert.match(body, /Thursday, December 10, 2026/);
+    }
+  }
+  assert.equal(formatJobName({ customerDescription: "Customer", locationDescription: "Other Name", locationId: "MAIN" }), "Customer");
+  assert.equal(formatJobName({ customerDescription: "Customer", locationDescription: "Custom Job", locationId: "JOB1" }), "Customer / Custom Job");
+  const addressFields = { AddressLine1: { value: "2345 S Main Street" }, City: { value: "Salt Lake City" },
+    State: { value: "UT" }, PostalCode: { value: "84109" } };
+  for (const shipToAddress of [addressFields, [addressFields], { value: addressFields }]) {
+    assert.deepEqual(thankYouDeliveryDisplay({ LocationID: { value: "MAIN" }, ShipToAddress: shipToAddress }, parsed), {
+      locationId: "MAIN", deliveryAddress: "2345 S Main Street, Salt Lake City UT 84109",
+    });
+  }
+  assert.equal(thankYouDeliveryDisplay({}, parsed).deliveryAddress, null);
+  const escapedAddress = renderDeliveryThankYou({ orderNumber: "TEST", requestedDeliveryDate: null,
+    deliveryAddress: "123 <Main> & Street" });
+  assert.match(escapedAddress.htmlBody, /123 &lt;Main&gt; &amp; Street/);
+  assert.doesNotMatch(escapedAddress.htmlBody, /123 <Main>/);
 
   const short = renderDeliveryThankYou({
     orderNumber: "SO12345",
@@ -88,7 +129,7 @@ function main() {
     customerName: "Example Construction",
     locationName: "Main Street Job",
   });
-  assert.equal(willCall.subject, "Appliance | SO12345 | Example Construction | Main Street Job");
+  assert.equal(willCall.subject, "MLD | Thank You for your Purchase!");
   assert.match(willCall.textBody, /Appliance order #SO12345 for Example Construction \/ Main Street Job has been received/);
   assert.match(willCall.textBody, /\n\nWe will let you know when your order is ready for pickup\.\n\n/);
   assert.match(willCall.textBody, /Reply STOP to opt out/);
@@ -97,7 +138,7 @@ function main() {
   assert.doesNotMatch(willCall.htmlBody, /<a\b|register|registration|dashboard|account|log in/i);
   const primary = renderWillCallThankYou({ orderNumber: "PL12345", orderType: "PL",
     customerName: "Smith & Sons", locationName: "Primary Location" });
-  assert.equal(primary.subject, "Plumbing | PL12345 | Smith & Sons");
+  assert.equal(primary.subject, "MLD | Thank You for your Purchase!");
   assert.doesNotMatch(primary.textBody, /Primary Location/);
   assert.match(primary.htmlBody, /Smith &amp; Sons/);
   const minimal = renderWillCallThankYou({ orderNumber: "HW12345", orderType: "HW" });
@@ -113,7 +154,7 @@ function main() {
   assert.doesNotMatch(runner, /getWillCallUrl|WILLCALL_BACKEND_URL|WILLCALL_INVITE_TOKEN|WILLCALL_FRONTEND_URL|invites\/dispatch|will_call_customer_id_billing_zip_or_email_missing/);
 
   assert.equal(orderThankYouIsDue({ localTime: "10:00", enabled: "true" }), true);
-  assert.equal(orderThankYouIsDue({ localTime: "10:01", enabled: "true" }), false);
+  assert.equal(orderThankYouIsDue({ localTime: "10:01", enabled: "true" }), true);
   assert.equal(orderThankYouIsDue({ localTime: "10:00", enabled: "false" }), false);
   assert.equal(orderThankYouIsDue({ localTime: "10:00" }), false);
 

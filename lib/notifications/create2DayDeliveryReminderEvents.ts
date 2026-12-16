@@ -1,3 +1,4 @@
+import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { importSalesOrdersForLineRequestedOn, type ImportSalesOrdersResult } from "@/lib/erp/importSalesOrders";
 import { createUnsentEventRecovery, type UnsentEventRecoverySummary } from "./unsentEventRecovery";
 import {
@@ -336,6 +337,7 @@ export async function find2DayDeliveryReminderTargetGroups(
       },
       order: {
         select: {
+          lines: notificationWarehouseLinesSelect,
           id: true,
           orderType: true,
           orderNumber: true,
@@ -347,6 +349,7 @@ export async function find2DayDeliveryReminderTargetGroups(
           salespersonNumber: true,
           customerDescription: true,
           locationDescription: true,
+          locationId: true,
           deliveryContactId: true,
           deliveryContactSyncStatus: true,
           primaryContactFetchSucceeded: true,
@@ -538,6 +541,12 @@ export async function create2DayDeliveryReminderEvents(
 
   for (const deliveryGroup of deliveryGroups) {
     const order = deliveryGroup.order;
+    const warehouseBlock = orderNotificationWarehouseBlock(order);
+    if (warehouseBlock) {
+      summary.deliveryGroupsSkippedIneligible += 1;
+      addSkippedReason(summary, warehouseBlock);
+      continue;
+    }
     if (!is2DayDeliveryGroupEligible(deliveryGroup)) {
       summary.deliveryGroupsSkippedIneligible += 1;
       continue;
@@ -745,6 +754,7 @@ export async function create2DayDeliveryReminderEvents(
     const contactName = formatContactName(selectedContact);
     const jobName = formatJobName({
       customerDescription: order.customerDescription,
+      locationId: order.locationId,
       locationDescription: order.locationDescription,
     });
     const jobAddress = safeJobAddress(order.address ?? {});

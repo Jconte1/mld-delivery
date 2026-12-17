@@ -18,6 +18,7 @@ import {
   runScheduledOrderThankYou,
 } from "../lib/notifications/orderThankYou";
 import { dispatchDeliveryDateChangeNotifications } from "../lib/notifications/deliveryDateChangeNotifications";
+import { collectDeliveryAutomationNotes, flushDeliveryAutomationNotes } from "../lib/notifications/deliveryAutomationNotes";
 import { reconcileSmsConsentWritebacks } from "../lib/notifications/smsConsentSync";
 import { addDays, dateKey } from "../lib/notifications/helpers";
 import {
@@ -432,11 +433,24 @@ async function main() {
         log("error", "delivery_date_change_notifications_failed", { error: error instanceof Error ? error.message : String(error) });
       }
     }
+    if (!options.dryRun) {
+      try {
+        const collected = await collectDeliveryAutomationNotes({ now, scope: noteScope });
+        const notes = await flushDeliveryAutomationNotes({ now, scope: noteScope });
+        if (collected.inspected || notes.checked) log("info", "delivery_automation_notes", { ...collected, ...notes });
+      } catch (error) {
+        log("error", "delivery_automation_notes_failed", { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     const result = await runDeliveryNotificationWorkerTick({
       ...options,
       now,
     }, { clock: () => new Date() });
     if (options.once) {
+      if (!options.dryRun) {
+        try { await collectDeliveryAutomationNotes({ scope: noteScope }); await flushDeliveryAutomationNotes({ scope: noteScope }); }
+        catch (error) { log("error", "delivery_automation_notes_failed", { error: error instanceof Error ? error.message : String(error) }); }
+      }
       console.log(JSON.stringify(result, null, 2));
       if (!result.ok) process.exitCode = 1;
       break;

@@ -5,6 +5,7 @@ import {
   type RequestedDeliveryDateReasonCode,
 } from "@/lib/notifications/deliveryDateEligibility";
 import { cleanNotificationText, dateFromKey } from "./helpers";
+import { originalDeliveryPolicyMessage } from "./originalConfirmedDeliveryDate";
 
 export const DELIVERY_SMS_CONFIRMED_RESPONSES = new Set(["Y", "YES", "CONFIRM", "CONFIRMED"]);
 export const DELIVERY_SMS_CHANGE_RESPONSES = new Set(["N", "NO", "CHANGE", "RESCHEDULE"]);
@@ -140,8 +141,8 @@ export function validateRequestedDeliveryDate(params: {
   };
 }
 
-export function getSmsConfirmedMessage() {
-  return "MLD: Thanks, your delivery date has been confirmed. Reply STOP to opt out.";
+export function getSmsConfirmedMessage(originalDate?: Date | string | null) {
+  return `MLD: Thanks, your delivery date has been confirmed.\n\n${originalDeliveryPolicyMessage(originalDate)}\n\nReply STOP to opt out.`;
 }
 
 export function getSmsChangeRequestedNextStepMessage() {

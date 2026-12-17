@@ -6,11 +6,15 @@ import {
   type EnqueueDeliveryConfirmationAttributeWritebackOptions,
 } from "@/lib/notifications/deliveryConfirmationAttributeWritebackQueue";
 import { dateKey } from "@/lib/notifications/helpers";
+import { recordOriginalDeliveryConfirmation, type OriginalConfirmationRecordingClient } from "./originalConfirmedDeliveryDate";
+import { automationContactName } from "./deliveryAutomationNoteCopy";
 
 export type ConfirmDeliveryFromWebpageClient = {
+  $transaction<T>(callback: (tx: OriginalConfirmationRecordingClient) => Promise<T>): Promise<T>;
   deliveryConfirmation: {
     findUnique(args: unknown): Promise<unknown | null>;
     update(args: unknown): Promise<unknown>;
+    updateMany(args: unknown): Promise<{ count: number }>;
   };
 };
 
@@ -18,6 +22,7 @@ type WebConfirmationSnapshot = {
   id: string;
   status: DeliveryConfirmationStatus;
   confirmedAt: Date | null;
+  notificationEventId?: string | null;
   orderType: string;
   orderNumber: string;
   deliveryGroupId: string;
@@ -131,6 +136,7 @@ async function findWebConfirmation(
       id: true,
       status: true,
       confirmedAt: true,
+      notificationEventId: true,
       orderType: true,
       orderNumber: true,
       deliveryGroupId: true,
@@ -259,22 +265,24 @@ export async function confirmDeliveryFromWebpage(params: {
 
   const confirmation = guard.confirmation;
   const confirmedAt = params.now ?? new Date();
-  const updated = await client.deliveryConfirmation.update({
-    where: { id: confirmation.id },
-    data: {
-      status: DeliveryConfirmationStatus.CONFIRMED,
-      confirmedAt,
-    },
-    select: {
-      id: true,
-      status: true,
-      confirmedAt: true,
-      orderType: true,
-      orderNumber: true,
-      deliveryGroupId: true,
-      deliveryDate: true,
-    },
+  const claim = await client.$transaction(async tx => {
+    const claimed = await tx.deliveryConfirmation.updateMany({
+      where: { id: confirmation.id, confirmedAt: null, requestedNewDateAt: null,
+        status: { in: ["PENDING", "INCOMPLETE", "UNRECOGNIZED", "AWAITING_NEW_DATE", "CHANGE_REQUESTED"] } },
+      data: {
+        status: DeliveryConfirmationStatus.CONFIRMED,
+        confirmedAt,
+      },
+    });
+    if (claimed.count) await recordOriginalDeliveryConfirmation(tx, {
+      orderId: confirmation.orderDeliveryGroup.order.id, confirmationId: confirmation.id,
+      orderType: confirmation.orderType, orderNumber: confirmation.orderNumber, contactName: automationContactName(confirmation.contact),
+      deliveryDate: confirmation.deliveryDate, confirmedAt,
+    });
+    return claimed;
   });
+  if (!claim.count) return { outcome: "already_final", confirmation: { id: confirmation.id, status: confirmation.status }, writeback: null };
+  const updated = { ...confirmation, status: DeliveryConfirmationStatus.CONFIRMED, confirmedAt };
 
   const payload = buildDeliveryConfirmationAttributeWritebackPayload({
     orderType: confirmation.orderType,

@@ -23,6 +23,7 @@ export type Render30DayDeliveryReminderParams = {
   amountDueNowRounded?: string | null;
   lines?: OrderLineReadinessSummary[];
   salespersonContact?: SalespersonContactInput | null;
+  originalDeliveryPolicy?: string | null;
 };
 
 function escapeHtml(value: string) {
@@ -41,12 +42,13 @@ function paymentDueText(amountDueNowRounded?: string | null) {
 export function render30DayDeliveryReminderSms(params: Render30DayDeliveryReminderParams) {
   const deliveryDescription = formatDeliveryDescription(params.buyerGroup);
   const deliveryDate = formatCustomerFriendlyDate(params.deliveryDate);
+  const policy = params.originalDeliveryPolicy ? `${params.originalDeliveryPolicy}\n\n` : "";
 
   if (params.paymentDue) {
-    return `MLD: Order ${params.orderNumber}:\n\nYour ${deliveryDescription} for ${params.jobName} is scheduled for ${deliveryDate}.\n\nPayment may be needed before delivery.\n\nPlease review details here: ${params.detailsLink}\n\nReply STOP to opt out.`;
+    return `MLD: Order ${params.orderNumber}:\n\nYour ${deliveryDescription} for ${params.jobName} is scheduled for ${deliveryDate}.\n\nPayment may be needed before delivery.\n\nPlease review details here: ${params.detailsLink}\n\n${policy}Reply STOP to opt out.`;
   }
 
-  return `MLD: Order ${params.orderNumber}:\n\nYour ${deliveryDescription} for ${params.jobName} is scheduled for ${deliveryDate}.\n\nReview delivery details here: ${params.detailsLink}\n\nReply STOP to opt out.`;
+  return `MLD: Order ${params.orderNumber}:\n\nYour ${deliveryDescription} for ${params.jobName} is scheduled for ${deliveryDate}.\n\nReview delivery details here: ${params.detailsLink}\n\n${policy}Reply STOP to opt out.`;
 }
 
 export function render30DayDeliveryReminderEmail(params: Render30DayDeliveryReminderParams) {
@@ -73,6 +75,7 @@ export function render30DayDeliveryReminderEmail(params: Render30DayDeliveryRemi
   if (paymentLine) {
     bodyParts.push("", "Payment", paymentLine);
   }
+  if (params.originalDeliveryPolicy) bodyParts.push("", params.originalDeliveryPolicy);
 
   if (salespersonFooter) {
     bodyParts.push("", salespersonFooter);
@@ -94,6 +97,7 @@ export function render30DayDeliveryReminderEmail(params: Render30DayDeliveryRemi
     );
   }
 
+  if (params.originalDeliveryPolicy) htmlParts.push(`<p>${escapeHtml(params.originalDeliveryPolicy)}</p>`);
   if (salespersonFooter) {
     htmlParts.push(`<p style="margin-top:24px;color:#334155;">${escapeHtml(salespersonFooter)}</p>`);
   }

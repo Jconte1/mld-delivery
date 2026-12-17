@@ -240,15 +240,33 @@ class MockDeliveryStore {
   inboundMessages: TwilioInboundRecord[] = [];
   statusCallbacks: TwilioStatusRecord[] = [];
   dateChangeNotifications: Record<string, unknown>[] = [];
+  originalConfirmations = new Map<string, Record<string, unknown>>();
+  automationNotes = new Map<string, Record<string, unknown>>();
   private sequence = 1;
 
   readonly client = {
     $transaction: (async (run: (tx: unknown) => Promise<unknown>) => {
       const confirmations = structuredClone(this.deliveryConfirmations);
       const alerts = structuredClone(this.dateChangeNotifications);
+      const originals = structuredClone(this.originalConfirmations);
+      const notes = structuredClone(this.automationNotes);
       try { return await run(this.client); }
-      catch (error) { this.deliveryConfirmations = confirmations; this.dateChangeNotifications = alerts; throw error; }
+      catch (error) { this.deliveryConfirmations = confirmations; this.dateChangeNotifications = alerts;
+        this.originalConfirmations = originals; this.automationNotes = notes; throw error; }
     }) as PrismaClient["$transaction"],
+    order: {
+      findUniqueOrThrow: async ({ where }: { where: { id: string } }) => this.originalConfirmations.get(where.id) ?? { originalConfirmedDeliveryDate: null },
+      updateMany: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        if (this.originalConfirmations.has(where.id)) return { count: 0 };
+        this.originalConfirmations.set(where.id, data); return { count: 1 };
+      },
+    },
+    deliveryAutomationNote: {
+      upsert: async ({ where, create }: { where: { sourceKey: string }; create: Record<string, unknown> }) => {
+        if (!this.automationNotes.has(where.sourceKey)) this.automationNotes.set(where.sourceKey, create);
+        return this.automationNotes.get(where.sourceKey);
+      },
+    },
     internalNotificationEvent: {
       upsert: async (args: { create: Record<string, unknown> }) => {
         const data = args.create;
@@ -394,6 +412,9 @@ class MockDeliveryStore {
       },
     },
     deliveryConfirmation: {
+      findFirst: async ({ where }: { where: { orderId: string } }) => this.deliveryConfirmations
+        .filter(row => row.orderId === where.orderId && row.confirmedAt)
+        .sort((a, b) => +a.confirmedAt! - +b.confirmedAt! || a.id.localeCompare(b.id))[0] ?? null,
       findUnique: async (args: { where: { id: string } }) => {
         const row = this.deliveryConfirmations.find(record => record.id === args.where.id);
         return row ? this.decorateConfirmation(row) : null;
@@ -837,7 +858,7 @@ async function runInboundReplyValidation() {
     assertEqual(requests[0].payload.confirmedVia, "AUTOTXT", `${input} confirmedVia`);
     assertEqual(requests[0].payload.source, "SMS", `${input} source`);
     assert(!/acumatica/i.test(requests[0].url), `${input} must not call Acumatica`);
-    assertIncludes(result.responseMessage, getSmsConfirmedMessage(), `${input} response`);
+    assertIncludes(result.responseMessage, getSmsConfirmedMessage(confirmation.deliveryDate), `${input} response`);
   }
 
   const duplicateStore = new MockDeliveryStore();

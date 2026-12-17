@@ -16,8 +16,9 @@ export function render14DayDeliveryReminderSms(params: Render14DayDeliveryRemind
   const paymentLine = params.paymentDue
     ? `Balance owed prior to scheduling Delivery: ${formatCurrencyAmount(params.amountDueNowRounded)}\n\n`
     : "";
+  const policy = params.originalDeliveryPolicy ? `${params.originalDeliveryPolicy}\n\n` : "";
 
-  return `MLD: Order ${params.orderNumber}:\n\nYour ${deliveryDescription} for ${params.jobName} is scheduled for ${deliveryDate}.\n\n${paymentLine}Review delivery details here: ${params.detailsLink}\n\nReply STOP to opt out.`;
+  return `MLD: Order ${params.orderNumber}:\n\nYour ${deliveryDescription} for ${params.jobName} is scheduled for ${deliveryDate}.\n\n${paymentLine}Review delivery details here: ${params.detailsLink}\n\n${policy}Reply STOP to opt out.`;
 }
 
 export function render14DayDeliveryReminderEmail(params: Render14DayDeliveryReminderParams) {

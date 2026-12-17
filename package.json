@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "validate:original-confirmed-delivery-date": "tsx scripts/validate-original-confirmed-delivery-date.ts",
+    "validate:delivery-automation-notes": "tsx scripts/validate-delivery-automation-notes.ts",
     "validate:sms-consent-sync": "tsx scripts/validate-sms-consent-sync.ts",
     "validate:sms-consent-provider-hooks": "tsx scripts/validate-sms-consent-provider-hooks.ts",
     "validate:delivery-date-change-notifications": "tsx scripts/validate-delivery-date-change-notifications.ts",

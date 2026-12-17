@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useFormStatus } from "react-dom";
+import { originalDeliveryPolicyMessage } from "@/lib/notifications/originalConfirmedDeliveryDate";
 
 import {
   parseDateInputValue,
@@ -9,6 +10,7 @@ import {
 } from "@/lib/notifications/deliveryDateEligibility";
 
 type DeliveryConfirmationActionsProps = {
+  confirmationPolicyMessage?: string;
   token: string;
   status: string;
   scheduledDateLabel: string;
@@ -77,7 +79,7 @@ export function DeliveryConfirmationActions(props: DeliveryConfirmationActionsPr
 
     if (
       !window.confirm(
-        "Are you sure you want to confirm this delivery date? Once confirmed, you will need to call MLD to make changes."
+        `Are you sure you want to confirm this delivery date? Once confirmed, you will need to call MLD to make changes.\n\n${props.confirmationPolicyMessage ?? originalDeliveryPolicyMessage()}`
       )
     ) {
       event.preventDefault();

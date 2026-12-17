@@ -35,6 +35,7 @@ import { prisma } from "@/lib/prisma";
 import { DeliveryItemsForThisDelivery } from "@/app/delivery/components/DeliveryItemsForThisDelivery";
 import { SalespersonContactBlock } from "@/app/delivery/components/SalespersonContactBlock";
 import { DeliveryConfirmationActions } from "./DeliveryConfirmationActions";
+import { originalDeliveryPolicyMessage } from "@/lib/notifications/originalConfirmedDeliveryDate";
 
 type PageProps = {
   params: Promise<{ token: string }>;
@@ -482,6 +483,7 @@ export default async function DeliveryConfirmationPage({ params, searchParams }:
 
             <DeliveryConfirmationActions
               token={token}
+              confirmationPolicyMessage={originalDeliveryPolicyMessage(order.originalConfirmedDeliveryDate)}
               status={confirmation.status}
               scheduledDateLabel={scheduledDateLabel}
               requestedNewDateLabel={requestedNewDateLabel}

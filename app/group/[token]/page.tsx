@@ -12,6 +12,7 @@ import { SalespersonContactBlock } from "@/app/delivery/components/SalespersonCo
 import { DeliveryInfoState } from "@/app/delivery/components/DeliveryInfoState";
 import { customerPaymentVisible } from "@/lib/notifications/customerPaymentPresentation";
 import { DeliveryConfirmationActions } from "@/app/confirm/[token]/DeliveryConfirmationActions";
+import { originalDeliveryGroupPolicyMessage } from "@/lib/notifications/originalConfirmedDeliveryDate";
 
 export const metadata = { robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -77,6 +78,9 @@ export default async function GroupDeliveryPage({ params, searchParams }: {
         <p role="alert" className="text-red-800">We could not complete every update. Please contact MLD to verify each order before relying on a changed date.</p> : null}
     </header>
     {isConfirmation ? <DeliveryConfirmationActions token={token}
+      confirmationPolicyMessage={originalDeliveryGroupPolicyMessage(group.members.map(({ notificationEvent: event }) => ({
+        orderNumber: event.orderNumber, originalConfirmedDeliveryDate: event.order.originalConfirmedDeliveryDate,
+      })))}
       status={group.responseAction === "CONFIRM" ? "CONFIRMED" : group.responseAction === "REQUEST_DATE" ? "NEW_DATE_REQUESTED" : "PENDING"}
       scheduledDateLabel={formatCustomerFriendlyDate(group.deliveryDate)} requestedNewDateLabel={group.responseDate ? formatCustomerFriendlyDate(group.responseDate) : null}
       minimumRequestedDate={dateKey(nextDay)} currentDeliveryDate={dateKey(group.deliveryDate)}

@@ -45,11 +45,14 @@ import { recordSmsConsentSignal, supportsSmsConsentSync } from "./smsConsentSync
 import type { TwilioFormPayload } from "@/lib/notifications/twilioWebhook";
 import { groupCustomerInclude, respondToNotificationGroup, type CustomerResponsePorts } from "./deliveryNotificationGroupCustomer";
 import { saveDeliveryDateChangeResponse } from "./deliveryDateChangeNotifications";
+import { recordOriginalDeliveryConfirmation, originalDeliveryGroupPolicyMessage } from "./originalConfirmedDeliveryDate";
+import { automationContactName } from "./deliveryAutomationNoteCopy";
+import { withSmsOptOutFooter } from "./smsFormatting";
 
 type DeliveryTwilioInboundClient = Pick<
   typeof prisma,
   "twilioInboundMessage" | "deliveryConfirmation" | "smsOptOut" | "contact" | "orderDeliveryGroupLine"
-> & Partial<Pick<typeof prisma, "deliveryNotificationGroup" | "$transaction">>;
+> & Pick<typeof prisma, "$transaction"> & Partial<Pick<typeof prisma, "deliveryNotificationGroup">>;
 
 type InboundCandidate = Awaited<ReturnType<typeof findActiveDeliveryConfirmationCandidates>>[number];
 
@@ -737,32 +740,36 @@ async function applyConfirmation(params: {
   now: Date;
   queueOptions?: EnqueueDeliveryConfirmationAttributeWritebackOptions;
 }) {
-  const updated = await params.client.deliveryConfirmation.update({
-    where: { id: params.candidate.id },
-    data: {
-      status: DeliveryConfirmationStatus.CONFIRMED,
-      responseChannel: NotificationChannel.SMS,
-      rawResponse: params.body,
-      normalizedResponse: params.normalizedBody,
-      confirmedAt: params.now,
-      requestedNewDate: null,
-      requestedNewDateRaw: null,
-      requestedNewDateAt: null,
-      lastSmsResponseAt: params.now,
-      lastSmsResponseBody: params.body,
-      manualReviewRequired: false,
-      manualReviewReason: null,
-      manualReviewMarkedAt: null,
-      manualReviewNotes: null,
-    },
-    select: {
-      id: true,
-      orderType: true,
-      orderNumber: true,
-      deliveryGroupId: true,
-      deliveryDate: true,
-    },
+  const { claimed, originalDate } = await params.client.$transaction(async tx => {
+    const claimed = await tx.deliveryConfirmation.updateMany({
+      where: { id: params.candidate.id, confirmedAt: null, requestedNewDateAt: null,
+        status: { in: ["PENDING", "INCOMPLETE", "UNRECOGNIZED", "AWAITING_NEW_DATE", "CHANGE_REQUESTED"] } },
+      data: {
+        status: DeliveryConfirmationStatus.CONFIRMED,
+        responseChannel: NotificationChannel.SMS,
+        rawResponse: params.body,
+        normalizedResponse: params.normalizedBody,
+        confirmedAt: params.now,
+        requestedNewDate: null,
+        requestedNewDateRaw: null,
+        requestedNewDateAt: null,
+        lastSmsResponseAt: params.now,
+        lastSmsResponseBody: params.body,
+        manualReviewRequired: false,
+        manualReviewReason: null,
+        manualReviewMarkedAt: null,
+        manualReviewNotes: null,
+      },
+    });
+    const originalDate = claimed.count ? await recordOriginalDeliveryConfirmation(tx, {
+      orderId: params.candidate.orderId, confirmationId: params.candidate.id,
+      orderType: params.candidate.orderType, orderNumber: params.candidate.orderNumber, contactName: automationContactName(params.candidate.contact),
+      deliveryDate: params.candidate.deliveryDate, confirmedAt: params.now,
+    }) : null;
+    return { claimed, originalDate };
   });
+  if (!claimed.count) return { responseMessage: getSmsConfirmedMessage(), writebackJobId: null, error: null };
+  const updated = params.candidate;
 
   try {
     const queued = await enqueueDeliveryConfirmationAttributeWriteback(
@@ -798,7 +805,7 @@ async function applyConfirmation(params: {
       },
     });
 
-    return { responseMessage: getSmsConfirmedMessage(), writebackJobId: queued.jobId, error: null };
+    return { responseMessage: getSmsConfirmedMessage(originalDate), writebackJobId: queued.jobId, error: null };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     await params.client.deliveryConfirmation.update({
@@ -810,7 +817,7 @@ async function applyConfirmation(params: {
       },
     });
     return {
-      responseMessage: getSmsConfirmedMessage(),
+      responseMessage: getSmsConfirmedMessage(originalDate),
       writebackJobId: null,
       error: errorMessage,
     };
@@ -1057,6 +1064,7 @@ export async function handleTwilioInboundSms(params: {
             responseMessage = error ? "MLD: Your response was saved, but some order updates need attention. Please contact MLD to verify." :
               parsedIntent === "CONFIRM" ? `MLD: Thank you. Orders ${group.members.map(m => m.notificationEvent.orderNumber).join(", ")} are confirmed.` :
               requestedDate ? "MLD: Your requested delivery date was saved for these orders. Updates are processing." : getSmsChangeRequestedNextStepMessage();
+            if (parsedIntent === "CONFIRM") responseMessage = withSmsOptOutFooter(`${responseMessage}\n\n${originalDeliveryGroupPolicyMessage(response.originalDates)}`);
           } catch (cause) {
             error = cause instanceof Error ? cause.message : String(cause);
             responseMessage = "MLD: We could not verify all orders for this response. Please use your latest delivery link or contact MLD.";
@@ -1155,8 +1163,9 @@ export async function handleTwilioInboundSms(params: {
       writebackError = confirmationResult.error;
     } else if (parsedIntent === "CHANGE_REQUEST") {
       responseMessage = getSmsChangeRequestedNextStepMessage();
-      await client.deliveryConfirmation.update({
-        where: { id: candidate.id },
+      await client.deliveryConfirmation.updateMany({
+        where: { id: candidate.id, confirmedAt: null, requestedNewDateAt: null,
+          status: { in: ["PENDING", "INCOMPLETE", "UNRECOGNIZED", "AWAITING_NEW_DATE", "CHANGE_REQUESTED"] } },
         data: {
           status: DeliveryConfirmationStatus.AWAITING_NEW_DATE,
           responseChannel: NotificationChannel.SMS,

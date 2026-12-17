@@ -20,6 +20,7 @@ function fixture() {
   const contact = { firstName: "James", lastName: "Conte", email: "test@example.invalid", phone1: "8015550100" };
   const address = { addressLine1: "2345 S Main Street", city: "Salt Lake City", state: "UT", postalCode: "84109" };
   const order = { id: "order", salespersonNumber: "1250", buyerGroup: "Appliance", customerDescription: "Example Customer",
+    turnInDate: new Date("2026-12-21"), originalConfirmedDeliveryDate: null,
     locationDescription: "Test Job", address, contact, contactId: "contact", status: "Open", internalLifecycleStatus: "ACTIVE", confirmVia: null };
   const state = { confirmations: [{ id: "confirmation", ...scope, orderId: "order", deliveryGroupId: "delivery", deliveryDate: originalDate,
     contactId: "contact", status: "PENDING", requestedNewDate: null, requestedNewDateAt: null, confirmedAt: null,
@@ -44,12 +45,25 @@ function fixture() {
     return { count: matched.length };
   };
   const client = {
+    order: {
+      async findUniqueOrThrow({ where }: { where: Row }) {
+        const row = state.confirmations.map(c => object(c.order)).find(order => match(order, where)); assert.ok(row); return row;
+      },
+      async updateMany({ where, data }: { where: Row; data: Row }) {
+        return apply([...new Set(state.confirmations.map(c => object(c.order)))], where, data);
+      },
+    },
+    deliveryAutomationNote: { async upsert({ create }: { create: Row }) { return create; } },
     async $transaction(run: (tx: Prisma.TransactionClient) => Promise<unknown>) {
       const before = structuredClone({ confirmations: state.confirmations, events: state.events, group: state.group });
       try { return await run(client as unknown as Prisma.TransactionClient); }
       catch (error) { Object.assign(state, before); throw error; }
     },
     deliveryConfirmation: {
+      async findFirst({ where }: { where: { orderId: string } }) {
+        return state.confirmations.filter(row => row.orderId === where.orderId && row.confirmedAt)
+          .sort((a, b) => +(a.confirmedAt as Date) - +(b.confirmedAt as Date))[0] ?? null;
+      },
       async findUnique({ where }: { where: Row }) {
         const key = object(where.deliveryGroupId_deliveryDate);
         return structuredClone(state.confirmations.find(row => where.id ? row.id === where.id

@@ -7,6 +7,8 @@ import { parseDateInputValue, validateRequestedDeliveryDateEligibility } from ".
 import { enqueueDeliveryConfirmationAttributeWriteback, SMS_CONFIRMED_VIA_VALUE } from "./deliveryConfirmationAttributeWritebackQueue";
 import { enqueueDeliveryRequestedDateWriteback } from "./deliveryRequestedDateWritebackQueue";
 import { createDeliveryDateChangeNotification } from "./deliveryDateChangeNotifications";
+import { recordOriginalDeliveryConfirmation } from "./originalConfirmedDeliveryDate";
+import { automationContactName } from "./deliveryAutomationNoteCopy";
 
 export const buildDeliveryNotificationGroupLink = (token: string) => `${getDeliveryAppBaseUrl()}/group/${encodeURIComponent(token)}`;
 export const groupCustomerInclude = {
@@ -69,7 +71,9 @@ export async function respondToNotificationGroup(params: {
   const now = params.now ?? new Date();
   let group = await loadCustomerNotificationGroup(client, params.token);
   if (!group || group.intervalType !== "DAY_42") throw new Error("confirmation_group_not_found");
-  if (group.responseAt) return { outcome: "already_recorded", jobs: [] };
+  if (group.responseAt) {
+    return { outcome: "already_recorded", jobs: [], originalDates: [] as { orderNumber: string; originalConfirmedDeliveryDate: Date }[] };
+  }
   await (params.ports?.refresh ?? refreshGroup)(group);
   group = await loadCustomerNotificationGroup(client, params.token);
   if (!group) throw new Error("confirmation_group_not_found");
@@ -97,6 +101,7 @@ export async function respondToNotificationGroup(params: {
     }
   }
   const status = params.action === "CONFIRM" ? "CONFIRMED" : params.action === "REQUEST_DATE" ? "NEW_DATE_REQUESTED" : "AWAITING_NEW_DATE";
+  const originalDates: { orderNumber: string; originalConfirmedDeliveryDate: Date }[] = [];
   const claimed = await client.$transaction(async tx => {
     const latest = await tx.deliveryNotificationGroup.findUnique({ where: { id: group!.id }, include: groupCustomerInclude });
     if (!latest || groupCustomerStateError(latest, now)) throw new Error("membership_changed");
@@ -119,14 +124,25 @@ export async function respondToNotificationGroup(params: {
       manualReviewReason: requestedDate ? "NEW_DATE_REQUESTED" : undefined,
     } });
     if (updated.count !== ids.length) throw new Error("confirmation_changed_during_response");
+    if (params.action === "CONFIRM") {
+      // Stable order prevents conflicting group responses from taking order locks in reverse order.
+      for (const confirmation of [...confirmations].sort((a, b) => a.orderId.localeCompare(b.orderId))) {
+        const originalConfirmedDeliveryDate = await recordOriginalDeliveryConfirmation(tx, {
+          orderId: confirmation.orderId, confirmationId: confirmation.id, deliveryDate: confirmation.deliveryDate, confirmedAt: now,
+          orderType: confirmation.orderType, orderNumber: confirmation.orderNumber,
+          contactName: automationContactName(group!.members.find(member => member.deliveryConfirmationId === confirmation.id)?.notificationEvent.order.contact),
+        });
+        originalDates.push({ orderNumber: confirmation.orderNumber, originalConfirmedDeliveryDate });
+      }
+    }
     if (requestedDate) {
       for (const confirmationId of ids) await createDeliveryDateChangeNotification(tx, confirmationId, params.source);
     }
     return true;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-  if (!claimed) return { outcome: "already_recorded", jobs: [] };
+  if (!claimed) return { outcome: "already_recorded", jobs: [], originalDates };
   const jobs: { order: string; jobId: string | null; error: string | null }[] = [];
-  if (params.action === "CHANGE_REQUEST") return { outcome: "awaiting_new_date", jobs };
+  if (params.action === "CHANGE_REQUEST") return { outcome: "awaiting_new_date", jobs, originalDates };
   for (const member of group.members) {
     const e = member.notificationEvent;
     const confirmationId = member.deliveryConfirmationId!;
@@ -153,5 +169,5 @@ export async function respondToNotificationGroup(params: {
       jobs.push({ order: `${e.orderType}/${e.orderNumber}`, jobId: null, error: message });
     }
   }
-  return { outcome: jobs.some(j => j.error) ? "writeback_attention_required" : "recorded", jobs };
+  return { outcome: jobs.some(j => j.error) ? "writeback_attention_required" : "recorded", jobs, originalDates };
 }

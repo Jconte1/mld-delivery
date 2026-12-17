@@ -845,8 +845,10 @@ async function runStaleWebScenario(params: {
     },
   };
   const webClient = {
+    $transaction: async () => { throw new Error("Stale confirmation must not start a response transaction"); },
     deliveryConfirmation: {
       findUnique: async () => staleConfirmation,
+      updateMany: async () => { throw new Error("Stale confirmation must not acquire an action claim"); },
       update: async () => {
         updateCount += 1;
         return staleConfirmation;

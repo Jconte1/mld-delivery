@@ -4,6 +4,7 @@ import { getDeliveryGroupPaymentEvaluation } from "@/lib/delivery-payment/delive
 import { paymentLifecycleBlockReason } from "./paymentLifecycleEligibility";
 import { getDeliveryGroupReadiness } from "@/lib/delivery-readiness/orderLineReadiness";
 import { createUnsentEventRecovery, type UnsentEventRecoverySummary } from "./unsentEventRecovery";
+import { originalDeliveryPolicyMessage } from "./originalConfirmedDeliveryDate";
 import {
   importSalesOrdersForLineRequestedOn,
   type ImportSalesOrdersResult,
@@ -347,6 +348,7 @@ export async function find30DayDeliveryReminderTargetGroups(
           confirmWith: true,
           acumaticaOneWeekConfirmed: true,
           salespersonNumber: true,
+          originalConfirmedDeliveryDate: true,
           customerDescription: true,
           locationDescription: true,
           locationId: true,
@@ -878,6 +880,7 @@ export async function createConfirmedDeliveryReminderEvents(
       deliveryDate: deliveryGroup.deliveryDate,
       detailsLink: detailsLinkUrl,
       paymentDue: showPaymentReminder,
+      originalDeliveryPolicy: originalDeliveryPolicyMessage(order.originalConfirmedDeliveryDate),
       amountDueNowRounded: payment.amountDueNowRounded,
       lines: readiness.lines,
       salespersonContact,
@@ -891,6 +894,7 @@ export async function createConfirmedDeliveryReminderEvents(
       deliveryDate: deliveryGroup.deliveryDate,
       detailsLink: detailsLinkUrl,
       paymentDue: showPaymentReminder,
+      originalDeliveryPolicy: originalDeliveryPolicyMessage(order.originalConfirmedDeliveryDate),
       amountDueNowRounded: payment.amountDueNowRounded,
       lines: readiness.lines,
       salespersonContact,

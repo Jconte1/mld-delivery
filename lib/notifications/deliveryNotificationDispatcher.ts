@@ -5,6 +5,7 @@ import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaCli
 import { recordTwilioSmsOptOutFailure, supportsSmsConsentSync } from "./smsConsentSync";
 import { assertExplicitDeliveryGroup, assertExplicitDeliveryOrders } from "./explicitDeliveryRun";
 import { paymentLifecycleBlockReason, paymentIsCleared } from "./paymentLifecycleEligibility";
+import { originalDeliveryPolicyMessage } from "./originalConfirmedDeliveryDate";
 import {
   InternalOrderLifecycleStatus,
   NotificationAttemptStatus,
@@ -245,6 +246,7 @@ const notificationEventInclude = {
       locationId: true,
       turnInDate: true,
       salespersonNumber: true,
+      originalConfirmedDeliveryDate: true,
       address: {
         select: {
           addressLine1: true,
@@ -1015,6 +1017,7 @@ async function renderForChannelContent(params: {
     const input = {
       ...common,
       detailsLink,
+      originalDeliveryPolicy: originalDeliveryPolicyMessage(event.order.originalConfirmedDeliveryDate),
       paymentDue: paymentReminderApplies(payment),
       amountDueNowRounded: payment.amountDueNowRounded,
       salespersonContact,

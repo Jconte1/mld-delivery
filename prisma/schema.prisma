@@ -7,6 +7,40 @@ datasource db {
   provider = "postgresql"
 }
 
+model DeliveryAutomationNote {
+  id              String   @id @default(cuid())
+  sourceKey       String   @unique @db.VarChar(256)
+  orderType       String   @db.VarChar(16)
+  orderNumber     String   @db.VarChar(64)
+  interval        String   @db.VarChar(32)
+  action          String   @db.VarChar(64)
+  note            String
+  dependencyJobId String?  @db.VarChar(128)
+  dependencyKind  String?  @db.VarChar(32)
+  status          String   @default("PENDING") @db.VarChar(32)
+  jobId           String?  @db.VarChar(128)
+  attempts        Int      @default(0)
+  nextAttemptAt   DateTime @default(now())
+  verifiedAt      DateTime?
+  lastError       String?
+  occurredAt      DateTime
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status,nextAttemptAt])
+  @@index([orderType,orderNumber])
+  @@map("delivery_automation_notes")
+}
+
+model DeliveryAutomationNoteCursor {
+  source    String   @id @db.VarChar(128)
+  startedAt DateTime @default(now())
+  since     DateTime
+  lastId    String   @default("")
+  updatedAt DateTime @updatedAt
+  @@map("delivery_automation_note_cursors")
+}
+
 enum NotificationIntervalType {
   DAY_180
   DAY_90
@@ -318,6 +352,9 @@ model Order {
   locationDescription       String?                      @db.VarChar(256)
   turnInDate                DateTime?                    @db.Date
   noteId                    String?                      @db.VarChar(64)
+  originalConfirmedDeliveryDate DateTime?                 @db.Date
+  originalDeliveryConfirmedAt DateTime?
+  originalDeliveryConfirmationId String?
   internalLifecycleStatus   InternalOrderLifecycleStatus @default(ACTIVE)
   lifecycleReason           String?                      @db.VarChar(1024)
   lifecycleUpdatedAt        DateTime?

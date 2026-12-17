@@ -1,3 +1,4 @@
+import { notificationLaunchBlockReason } from "./notificationLaunchEligibility";
 import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { createUnsentEventRecovery, type UnsentEventRecoverySummary } from "./unsentEventRecovery";
 import {
@@ -273,6 +274,7 @@ export async function createDeliveryReminderEvents(
           customerDescription: true,
           locationDescription: true,
           locationId: true,
+          turnInDate: true,
           buyerGroup: true,
           salespersonNumber: true,
           address: {
@@ -329,7 +331,7 @@ export async function createDeliveryReminderEvents(
 
   for (const deliveryGroup of scopedDeliveryGroups) {
     const order = deliveryGroup.order;
-    const warehouseBlock = orderNotificationWarehouseBlock(order);
+    const warehouseBlock = orderNotificationWarehouseBlock(order) ?? notificationLaunchBlockReason(order.turnInDate);
     if (warehouseBlock) {
       summary.deliveryGroupsSkippedIneligible += 1;
       addSkippedReason(summary, warehouseBlock);

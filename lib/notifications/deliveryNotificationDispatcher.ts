@@ -1,3 +1,4 @@
+import { notificationLaunchBlockReason } from "./notificationLaunchEligibility";
 import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { currentCustomerPaymentAmount } from "./customerPaymentPresentation";
 import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
@@ -242,6 +243,7 @@ const notificationEventInclude = {
       customerDescription: true,
       locationDescription: true,
       locationId: true,
+      turnInDate: true,
       salespersonNumber: true,
       address: {
         select: {
@@ -756,7 +758,7 @@ function currentDispatchSafetyBlockReason(params: {
   forceContactEligibility: boolean;
 }) {
   const event = params.event;
-  const warehouseBlock = orderNotificationWarehouseBlock(event.order);
+  const warehouseBlock = orderNotificationWarehouseBlock(event.order) ?? notificationLaunchBlockReason(event.order.turnInDate);
   if (warehouseBlock) return warehouseBlock;
 
   if (isExcludedDeliveryOrderType(event.orderType) || isExcludedDeliveryOrderType(event.order.orderType)) {

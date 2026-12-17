@@ -42,6 +42,7 @@
     "validate:internal-notification-dispatcher-database": "tsx scripts/validate-internal-notification-dispatcher-database.ts",
     "validate:unsent-event-recovery": "tsx scripts/validate-unsent-event-recovery.ts",
     "validate:order-thank-you": "tsx -r dotenv/config scripts/validate-order-thank-you.ts",
+    "validate:notification-soft-launch": "tsx scripts/validate-notification-soft-launch.ts",
     "validate:delivery-operations-report": "tsx -r dotenv/config scripts/validate-delivery-operations-report.ts",
     "validate:delivery-worker-env": "tsx -r dotenv/config scripts/validate-delivery-worker-env.ts",
     "validate:delivery-subpath-routing": "tsx -r dotenv/config scripts/validate-delivery-subpath-routing.ts",

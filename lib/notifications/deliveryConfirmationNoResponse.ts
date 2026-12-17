@@ -1,3 +1,4 @@
+import { notificationLaunchBlockReason } from "./notificationLaunchEligibility";
 import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock, EXCLUDED_WAREHOUSE_REASON } from "./warehouseEligibility";
 import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
 import type { ImportSalesOrdersResult } from "@/lib/erp/importSalesOrders";
@@ -87,7 +88,8 @@ export const DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS = {
 } as const;
 
 type DeliveryConfirmationNoResponseSkipReason =
-  (typeof DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS)[keyof typeof DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS];
+  (typeof DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS)[keyof typeof DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS]
+  | Exclude<ReturnType<typeof notificationLaunchBlockReason>, null>;
 
 export type DeliveryConfirmationNoResponseReminderTouchNumber = 2 | 3;
 export type DeliveryConfirmationNoResponseTouchNumber = 1 | 2 | 3;
@@ -150,6 +152,7 @@ type DeliveryConfirmationNoResponseOrder = {
   customerDescription?: string | null;
   locationDescription?: string | null;
   locationId?: string | null;
+  turnInDate?: Date | string | null;
   address?: {
     addressLine1?: string | null;
     addressLine2?: string | null;
@@ -534,6 +537,7 @@ const deliveryConfirmationNoResponseSelect = {
           customerDescription: true,
           locationDescription: true,
           locationId: true,
+          turnInDate: true,
           address: {
             select: {
               addressLine1: true,
@@ -909,7 +913,7 @@ function candidateStopReason(
 
   const deliveryGroup = confirmation.orderDeliveryGroup;
   const order = deliveryGroup.order;
-  const warehouseBlock = orderNotificationWarehouseBlock(order);
+  const warehouseBlock = orderNotificationWarehouseBlock(order) ?? notificationLaunchBlockReason(order.turnInDate);
   if (warehouseBlock) return warehouseBlock;
   if (isExcludedDeliveryOrderType(confirmation.orderType) || isExcludedDeliveryOrderType(order.orderType)) {
     return DELIVERY_CONFIRMATION_NO_RESPONSE_SKIP_REASONS.excludedOrderType;

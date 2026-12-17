@@ -1,3 +1,4 @@
+import { notificationLaunchBlockReason } from "./notificationLaunchEligibility";
 import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { getDeliveryGroupPaymentEvaluation } from "@/lib/delivery-payment/deliveryGroupPayment";
 import { paymentLifecycleBlockReason } from "./paymentLifecycleEligibility";
@@ -349,6 +350,7 @@ export async function find30DayDeliveryReminderTargetGroups(
           customerDescription: true,
           locationDescription: true,
           locationId: true,
+          turnInDate: true,
           address: {
             select: {
               addressLine1: true,
@@ -488,7 +490,7 @@ export async function createConfirmedDeliveryReminderEvents(
 
   for (const deliveryGroup of deliveryGroups) {
     const order = deliveryGroup.order;
-    const warehouseBlock = orderNotificationWarehouseBlock(order);
+    const warehouseBlock = orderNotificationWarehouseBlock(order) ?? notificationLaunchBlockReason(order.turnInDate);
     if (warehouseBlock) {
       summary.deliveryGroupsSkippedIneligible += 1;
       addSkippedReason(summary, warehouseBlock);

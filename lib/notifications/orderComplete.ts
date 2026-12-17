@@ -1,4 +1,5 @@
 import { erpOrderNotificationWarehouseBlock } from "./warehouseEligibility";
+import { erpNotificationLaunchBlockReason } from "./notificationLaunchEligibility";
 import { mapAcumaticaContactOptIns } from "@/lib/acumatica/contactOptInFields";
 import { selectNotificationChannel, getSalesOrderBuyerGroup, type NotificationChannel } from "@/lib/notifications/helpers";
 import { normalizeEmailForOptOut, normalizeSmsPhoneForOptOut } from "@/lib/notifications/notificationAddressNormalization";
@@ -122,7 +123,7 @@ export async function runOrderComplete(
       const matches = orders.filter(row => key(field(row, "OrderType")) === candidate.orderType && key(field(row, "OrderNbr")) === candidate.orderNumber);
       if (matches.length !== 1) throw new Error("fresh_order_not_uniquely_matched");
       const order = matches[0];
-      const warehouseBlock = erpOrderNotificationWarehouseBlock(order);
+      const warehouseBlock = erpOrderNotificationWarehouseBlock(order) ?? erpNotificationLaunchBlockReason(order);
       if (warehouseBlock) { results.push({ ...identity, outcome: "skipped", reason: warehouseBlock }); continue; }
       if (key(field(order, "Status")) !== "COMPLETED") {
         results.push({ ...identity, outcome: "skipped", reason: "order_not_completed" }); continue;

@@ -20,6 +20,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { sharedAttemptEvidence } from "./deliveryNotificationGroupEvidence";
 import { clearanceSourceAllowed, paymentLifecycleBlockReason } from "./paymentLifecycleEligibility";
+import { notificationLaunchBlockReason } from "./notificationLaunchEligibility";
 
 export const DELIVERY_TEN_DAY_CONFIRMATION_REASONS = {
   nonPrepayTermsCleared: "non_prepay_terms_cleared",
@@ -74,7 +75,7 @@ export async function hasQualifyingTenDayNotification(
       emailOptOuts: { where: { isActive: true } },
     } } },
   });
-  if (!order?.contact) return false;
+  if (!order?.contact || notificationLaunchBlockReason(order.turnInDate)) return false;
   const optOuts = mergeNotificationOptOutAddresses(await loadActiveNotificationOptOutAddresses(client), {
     activeSmsOptOutPhones: order.contact.smsOptOuts.map(row => row.phone),
     activeEmailOptOutEmails: order.contact.emailOptOuts.map(row => row.email),
@@ -134,7 +135,7 @@ type ExistingTenDayConfirmationRecord = {
 export type DeliveryTenDayConfirmationOrderInput = Pick<
   Order,
   "id" | "orderType" | "orderNumber" | "acumaticaOneWeekConfirmed"
-> & { confirmVia?: string | null; confirmWith?: string | null };
+> & { confirmVia?: string | null; confirmWith?: string | null; turnInDate?: Date | string | null };
 
 export type DeliveryTenDayConfirmationDeliveryGroupInput = Pick<
   OrderDeliveryGroup,
@@ -367,7 +368,7 @@ export async function evaluateAndRecordDeliveryTenDayConfirmation(
   const clearance = getLocalClearanceReason(params.payment);
   const acumaticaAlreadyTrue = params.deliveryGroup.order.acumaticaOneWeekConfirmed === true;
   const eligibilityBlock = !clearanceSourceAllowed(params.sourceInterval) ? "clearance_source_not_allowed"
-    : paymentLifecycleBlockReason(params.deliveryGroup.order);
+    : notificationLaunchBlockReason(params.deliveryGroup.order.turnInDate) ?? paymentLifecycleBlockReason(params.deliveryGroup.order);
   if (eligibilityBlock) {
     return resultBase({ deliveryGroup: params.deliveryGroup, payment: params.payment, dryRun,
       localCleared: clearance.localCleared, localConfirmed: acumaticaAlreadyTrue, wouldWrite: false,

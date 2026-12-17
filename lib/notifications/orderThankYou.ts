@@ -1,4 +1,5 @@
 import { erpOrderNotificationWarehouseBlock } from "./warehouseEligibility";
+import { erpNotificationLaunchBlockReason } from "./notificationLaunchEligibility";
 import { thankYouAttemptRequiresReconciliation, thankYouSummaryHealthy, thankYouWritebackVerified } from "./thankYouSafety";
 import { classifyProviderFailure, isDefiniteProviderRejection } from "./providerOutcome";
 import { ExecutionResultError, executionResultOutcome, failedExecutionResult, outcomeSucceeded, readExecutionOutcome } from "./executionOutcome";
@@ -506,7 +507,7 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
       const fullRows = await erp.fetchDeliverySalesOrderByOrderNumber(candidate.orderNumber, candidate.orderType);
       const fullOrder = fullOrderMatch(fullRows, candidate);
       if (!fullOrder) throw new Error("fresh_full_order_not_found");
-      const warehouseBlock = erpOrderNotificationWarehouseBlock(fullOrder);
+      const warehouseBlock = erpOrderNotificationWarehouseBlock(fullOrder) ?? erpNotificationLaunchBlockReason(fullOrder);
       if (warehouseBlock) {
         noteSkip(warehouseBlock);
         summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber, outcome: "skipped", reason: warehouseBlock });

@@ -1,4 +1,5 @@
 import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
+import { notificationLaunchBlockReason } from "./notificationLaunchEligibility";
 import {
   InternalNotificationPurpose,
   InternalNotificationStatus,
@@ -16,8 +17,9 @@ type EmailProvider = Pick<DeliveryNotificationProvider, "sendEmail">;
 
 const select = {
   id: true, purpose: true, audienceType: true, recipientEmail: true,
+  orderType: true, orderNumber: true,
   subject: true, bodyPreview: true, updatedAt: true,
-  order: { select: { lines: notificationWarehouseLinesSelect } },
+  order: { select: { lines: notificationWarehouseLinesSelect, turnInDate: true } },
 } satisfies Prisma.InternalNotificationEventSelect;
 
 export type InternalDispatchReport = {
@@ -154,7 +156,9 @@ export async function dispatchInternalNotifications(options: {
     if (claim.count !== 1) continue;
 
     const recipient = event.recipientEmail?.trim();
-    const invalidReason = (event.order ? orderNotificationWarehouseBlock(event.order) : null) ?? (!recipient || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(recipient)
+    const invalidReason = (event.order ? orderNotificationWarehouseBlock(event.order) : null)
+      ?? (event.order || event.orderType || event.orderNumber ? notificationLaunchBlockReason(event.order?.turnInDate) : null)
+      ?? (!recipient || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(recipient)
       ? "invalid_internal_recipient"
       : !event.subject?.trim() || !event.bodyPreview?.trim() ? "missing_internal_email_content" : null);
     let data: Prisma.InternalNotificationEventUpdateManyMutationInput;

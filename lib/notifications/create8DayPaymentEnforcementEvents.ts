@@ -1,3 +1,4 @@
+import { notificationLaunchBlockReason } from "./notificationLaunchEligibility";
 import { notificationWarehouseLinesSelect, orderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { createUnsentEventRecovery, type UnsentEventRecoverySummary } from "./unsentEventRecovery";
 import { paymentLifecycleBlockReason } from "./paymentLifecycleEligibility";
@@ -521,6 +522,7 @@ export async function find8DayPaymentEnforcementTargetGroups(
           customerDescription: true,
           locationDescription: true,
           locationId: true,
+          turnInDate: true,
           total: {
             select: {
               paymentTerms: true,
@@ -1254,7 +1256,7 @@ export async function create8DayPaymentEnforcementEvents(
 
   for (const deliveryGroup of deliveryGroups) {
     const order = deliveryGroup.order;
-    const warehouseBlock = orderNotificationWarehouseBlock(order);
+    const warehouseBlock = orderNotificationWarehouseBlock(order) ?? notificationLaunchBlockReason(order.turnInDate);
     if (warehouseBlock) {
       summary.deliveryGroupsSkippedIneligible += 1;
       addSkippedReason(summary, warehouseBlock);

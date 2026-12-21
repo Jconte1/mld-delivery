@@ -823,6 +823,6 @@ export async function runScheduledOrderThankYou(params: { now?: Date; send?: boo
 }
 
 export function orderThankYouIsDue(params: { localTime: string; enabled?: string }) {
-  return params.enabled?.trim().toLowerCase() === "true" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(params.localTime) &&
+  return params.enabled?.trim().toLowerCase() !== "false" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(params.localTime) &&
     params.localTime >= "10:00" && params.localTime <= "23:59";
 }

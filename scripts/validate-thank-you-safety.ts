@@ -38,10 +38,13 @@ async function main() {
   const { orderThankYouIsDue, runScheduledOrderThankYou, reconcileOrderThankYouWritebacks, runOrderThankYou } = await import("../lib/notifications/orderThankYou");
   let passed = 0;
   for (const [localTime, expected] of [["09:59", false], ["10:00", true], ["10:01", true], ["18:30", true], ["23:59", true], ["00:00", false], ["10:99", false], ["24:00", false]] as const) {
-    assert.equal(orderThankYouIsDue({ localTime, enabled: "true" }), expected); passed++;
+    for (const enabled of [undefined, "", "  ", "true", " TRUE "]) {
+      assert.equal(orderThankYouIsDue({ localTime, enabled }), expected); passed++;
+    }
+    for (const enabled of ["false", " FALSE "]) {
+      assert.equal(orderThankYouIsDue({ localTime, enabled }), false); passed++;
+    }
   }
-  assert.equal(orderThankYouIsDue({ localTime: "11:00" }), false);
-  assert.equal(orderThankYouIsDue({ localTime: "11:00", enabled: "false" }), false); passed += 2;
   for (const [attempt, uncertain] of [
     [{ status: "FAILED", httpStatus: 500 }, true], [{ status: "FAILED", httpStatus: 408 }, true],
     [{ status: "FAILED", errorMessage: "timeout" }, true], [{ status: "FAILED" }, true],

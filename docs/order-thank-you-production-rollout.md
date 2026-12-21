@@ -17,9 +17,10 @@ The delivery worker owns order thank-you orchestration. The existing mld-queue t
 
 ### mld-delivery-worker-prod
 
-New values:
+Scheduling default:
 
-- `DELIVERY_THANK_YOU_ENABLED=true` only at final cutover. Leave unset/false during shadow verification.
+- Thank You scheduling is enabled when `DELIVERY_THANK_YOU_ENABLED` is unset or blank. Set it to `false` to pause automatic Thank You sends temporarily.
+- The live worker command is `npm run notifications:worker`. The optional `--dry-run` CLI flag remains available for operator previews; omit it from the production container arguments.
 
 Optional values:
 
@@ -78,9 +79,9 @@ npm.cmd run run:order-thank-you -- --send --order-type SO --order-number SO12345
 1. Apply the delivery database migration.
 2. Verify Will Call thank-you copy contains order/customer details and no registration or dashboard links. No Will Call backend deployment is required for this flow.
 3. Deploy the delivery Vercel app and delivery worker image.
-4. Keep `DELIVERY_THANK_YOU_ENABLED` unset/false.
+4. Keep `DELIVERY_THANK_YOU_ENABLED=false` during shadow verification.
 5. Run report and scoped previews and compare against the legacy application.
 6. Run approved scoped Delivery and Will Call canaries.
 7. Disable the legacy `thank-you-send` and `thank-you-sync` Vercel crons.
-8. Set `DELIVERY_THANK_YOU_ENABLED=true` on mld-delivery-worker-prod.
+8. Remove the temporary `DELIVERY_THANK_YOU_ENABLED=false` override and start mld-delivery-worker-prod without `--dry-run`. Thank You runs at or after 10:00 America/Denver, once per day under the existing scheduler lock.
 9. Monitor the delivery operations report, provider callbacks, and `THANKYOU` writebacks.

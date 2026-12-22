@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import type { PrismaClient } from "../lib/generated/prisma/client";
 import { recordSmsConsentSignal, recordTwilioSmsOptOutFailure, observeSmsOptOutMismatch,
-  reconcileSmsConsentWritebacks, smsConsentJobOutcome } from "../lib/notifications/smsConsentSync";
+  observeImportedSmsConsent, reconcileSmsConsentWritebacks, smsConsentJobOutcome } from "../lib/notifications/smsConsentSync";
 import { handleTwilioInboundSms } from "../lib/notifications/handleTwilioInboundSms";
 import { handleTwilioMessageStatus } from "../lib/notifications/handleTwilioMessageStatus";
 import { handleTwilioGroupMessageStatus } from "../lib/notifications/handleTwilioGroupMessageStatus";
@@ -246,6 +246,24 @@ async function main() {
       MessageSid: "SM-group", MessageStatus: "failed", ErrorCode: "21610", To: "+13035550999" } }), /identity/);
     assert.equal(group.table("contactOptInWritebackAction").length, 2);
     checks.push("matched group callback records suppression; wrong recipient cannot suppress another number");
+    const invalid = fixture();
+    invalid.table("contact")[0].phone1 = "123";
+    await recordTwilioSmsOptOutFailure({ client: invalid.client, phone: "123", providerCode: "21211", eventKey: "invalid-123", occurredAt: at(1), now: at(1) });
+    assert.equal(invalid.table("smsConsentEvent")[0].source, "twilio_invalid_number");
+    assert.equal(invalid.table("contactOptInWritebackAction")[0].reason, "invalid_phone_number");
+    assert.equal(invalid.table("contact")[0].smsOptIn, false);
+    assert.equal(invalid.table("contact")[1].smsOptIn, true);
+    await recordTwilioSmsOptOutFailure({ client: invalid.client, phone: "123", providerCode: "21211", eventKey: "invalid-123", occurredAt: at(1), now: at(2) });
+    assert.equal(invalid.table("contactOptInWritebackAction").length, 1);
+    invalid.table("contactOptInWritebackAction")[0].status = "WRITTEN";
+    invalid.table("contact")[0].smsOptIn = true;
+    invalid.table("contact")[0].lastSyncedAt = at(3);
+    await observeImportedSmsConsent(invalid.client, ["a"]);
+    assert.equal(invalid.table("contact")[0].smsOptIn, false);
+    assert.equal(invalid.table("contactOptInWritebackAction")[1].source, "twilio_invalid_number");
+    assert.equal(invalid.table("contactOptInWritebackAction")[1].reason, "invalid_phone_number");
+    assert.ok(invalid.table("contact").every(row => row.emailOptIn && row.phoneCallOptIn));
+    checks.push("21211 retains exact invalid number and reason; duplicate is idempotent; fresh import repairs drift without changing email or voice");
     console.log(JSON.stringify({ ok: true, checks, providerCalls: 0, erpCalls: 0, realDatabaseWrites: 0 }, null, 2));
   } finally { globalThis.fetch = fetch; }
 }

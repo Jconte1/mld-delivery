@@ -2,6 +2,7 @@ import { erpOrderNotificationWarehouseBlock } from "./warehouseEligibility";
 import { erpNotificationLaunchBlockReason } from "./notificationLaunchEligibility";
 import { thankYouAttemptRequiresReconciliation, thankYouSummaryHealthy, thankYouWritebackVerified } from "./thankYouSafety";
 import { classifyProviderFailure, isDefiniteProviderRejection } from "./providerOutcome";
+import { isInvalidSmsNumberRejection, sendThankYouInvalidPhoneEmailFallback } from "./thankYouInvalidPhoneFallback";
 import { ExecutionResultError, executionResultOutcome, failedExecutionResult, outcomeSucceeded, readExecutionOutcome } from "./executionOutcome";
 import {
   NotificationAttemptStatus,
@@ -465,6 +466,23 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
     summary.skipped += 1;
     summary.skipReasons[reason] = (summary.skipReasons[reason] || 0) + 1;
   };
+  const queueAcceptedWriteback = async (eventId: string, candidate: ThankYouCandidate) => {
+    try {
+      if (await enqueueEventWriteback(eventId)) summary.writebacksQueued += 1;
+      else {
+        const state = await prisma.orderThankYouEvent.findUniqueOrThrow({ where: { id: eventId } });
+        if (state.acumaticaWritebackStatus === "enqueue_failed") {
+          summary.writebackQueueFailures += 1;
+          summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber,
+            outcome: "writeback_queue_failed", reason: state.acumaticaWritebackError, eventId });
+        }
+      }
+    } catch (error) {
+      summary.writebackQueueFailures += 1;
+      summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber,
+        outcome: "writeback_queue_failed", reason: cleanError(error), eventId });
+    }
+  };
 
   for (const candidate of candidates) {
     const classification = classifyThankYouShipVia(candidate.shipVia);
@@ -519,7 +537,7 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
       const freshContact = contactMatch(contactRows, contactId);
       if (!freshContact) throw new Error("fresh_contact_not_found");
       const contact = await contactForRun(contactId, freshContact, now, options.send);
-      const selected = selectNotificationChannel(contact, globalOptOuts);
+      const selected = selectNotificationChannel(contact, options.send ? await loadActiveNotificationOptOutAddresses(prisma) : globalOptOuts);
       const localOptOuts = localOptOutSnapshot(contact);
       if (!selected.selectedChannel) {
         noteSkip(selected.channelReason);
@@ -705,23 +723,9 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
         ]);
         summary.sent += 1;
         summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber, outcome: "submitted", classification, selectedChannel: channel, eventId: event.id, attemptId: attempt.id, provider: result.provider, externalMessageIdPresent: Boolean(result.externalMessageId) });
-        try {
-          if (await enqueueEventWriteback(event.id)) summary.writebacksQueued += 1;
-          else {
-            const state = await prisma.orderThankYouEvent.findUniqueOrThrow({ where: { id: event.id } });
-            if (state.acumaticaWritebackStatus === "enqueue_failed") {
-              summary.writebackQueueFailures += 1;
-              summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber,
-                outcome: "writeback_queue_failed", reason: state.acumaticaWritebackError, eventId: event.id });
-            }
-          }
-        } catch (error) {
-          summary.writebackQueueFailures += 1;
-          summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber,
-            outcome: "writeback_queue_failed", reason: cleanError(error), eventId: event.id });
-        }
+        await queueAcceptedWriteback(event.id, candidate);
       } catch (error) {
-        if (providerAccepted || !isDefiniteProviderRejection(error)) {
+        if (providerAccepted || (error instanceof DeliveryNotificationProviderError && error.externalMessageId) || !isDefiniteProviderRejection(error)) {
           summary.reconciliationRequiredCount += 1;
           summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber,
             outcome: "reconciliation_required", reason: providerAccepted ? "provider_accepted_persistence_uncertain" : "provider_outcome_unknown_reconcile_before_retry",
@@ -729,10 +733,13 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
           continue;
         }
         const providerError = error instanceof DeliveryNotificationProviderError ? error : null;
+        const invalidSmsNumber = channel === NotificationChannel.SMS && isInvalidSmsNumberRejection(error);
+        let suppressionRecorded = false;
         if (channel === NotificationChannel.SMS && providerError?.provider === "twilio" && supportsSmsConsentSync(prisma)) {
           try {
             await recordTwilioSmsOptOutFailure({ client: prisma, phone: recipient, providerCode: providerError.providerCode,
               eventKey: `failure:${attempt.id}`, occurredAt: attempt.createdAt });
+            suppressionRecorded = true;
           } catch (syncError) {
             console.error(JSON.stringify({ message: "sms_consent_sync_failed", attemptId: attempt.id,
               providerCode: providerError.providerCode, errorName: syncError instanceof Error ? syncError.name : "UnknownError" }));
@@ -753,9 +760,32 @@ export async function runOrderThankYou(options: RunOrderThankYouOptions) {
           }),
           prisma.orderThankYouEvent.update({
             where: { id: event.id },
-            data: { status: NotificationEventStatus.FAILED, reasonFailed: message },
+            data: { status: invalidSmsNumber ? NotificationEventStatus.PENDING : NotificationEventStatus.FAILED, reasonFailed: message },
           }),
         ]);
+        if (invalidSmsNumber && suppressionRecorded) {
+          const fallback = await sendThankYouInvalidPhoneEmailFallback({ client: prisma, eventId: event.id, contactId,
+            sendEmail: (to) => provider.sendEmail({ to, subject: rendered.subject,
+              textBody: "emailTextBody" in rendered && typeof rendered.emailTextBody === "string" ? rendered.emailTextBody : rendered.textBody,
+              htmlBody: rendered.htmlBody }) });
+          if (fallback.attemptId) summary.attemptsCreated += 1;
+          summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber, eventId: event.id,
+            selectedChannel: "EMAIL", fallbackFromAttemptId: attempt.id, ...fallback });
+          if (fallback.outcome === "submitted") {
+            summary.sent += 1;
+            await queueAcceptedWriteback(event.id, candidate);
+            continue;
+          }
+          if (fallback.outcome === "reconciliation_required") {
+            summary.reconciliationRequiredCount += 1;
+            continue;
+          }
+          await prisma.orderThankYouEvent.update({ where: { id: event.id },
+            data: { status: NotificationEventStatus.FAILED, reasonFailed: fallback.reason } });
+        } else if (invalidSmsNumber) {
+          await prisma.orderThankYouEvent.update({ where: { id: event.id },
+            data: { status: NotificationEventStatus.FAILED, reasonFailed: "invalid_sms_number_suppression_not_recorded" } });
+        }
         summary.failed += 1;
         summary.reports.push({ orderType: candidate.orderType, orderNumber: candidate.orderNumber, outcome: "failed", reason: message, eventId: event.id, attemptId: attempt.id });
       }

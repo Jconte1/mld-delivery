@@ -5,10 +5,15 @@ import { normalizePhoneToE164 } from "./deliveryConfirmationSmsReplies";
 
 type Client = PrismaClient;
 type Tx = Prisma.TransactionClient;
-type Signal = { phone: string; optedIn: boolean; source: "twilio_start" | "twilio_stop" | "twilio_21610";
+type Signal = { phone: string; optedIn: boolean; source: "twilio_start" | "twilio_stop" | "twilio_21610" | "twilio_invalid_number";
   eventKey: string; occurredAt?: Date; now?: Date };
 const key = (value: string) => createHash("sha256").update(value).digest("hex");
-const consentPhone = (value: string | null) => normalizePhoneToE164(value);
+const consentPhone = (value: string | null) => {
+  const normalized = normalizePhoneToE164(value);
+  if (normalized && /^\+[1-9]\d{6,14}$/.test(normalized)) return normalized;
+  const digits = value?.replace(/\D/g, "");
+  return digits && digits.length <= 15 ? digits : null;
+};
 const matches = (contact: { phone1: string | null; phone2: string | null }, phone: string | null) =>
   Boolean(phone) && [contact.phone1, contact.phone2].some(value => consentPhone(value) === phone);
 
@@ -33,7 +38,8 @@ async function createCorrection(tx: Tx, params: { eventId: string; phone: string
   if (existing) return false;
   await tx.contactOptInWritebackAction.create({ data: { dedupeKey, contactId: params.contactId, channel: "SMS",
     targetField: "Contact.AttributeCONTEXT", targetValue: params.optedIn, source: params.source,
-    reason: params.source === "send_gate_repair" ? "erp_opt_in_conflicts_with_active_sms_suppression" : "customer_sms_consent",
+    reason: params.source === "twilio_invalid_number" ? "invalid_phone_number" :
+      params.source === "send_gate_repair" ? "erp_opt_in_conflicts_with_active_sms_suppression" : "customer_sms_consent",
     smsConsentEventId: params.eventId, smsPhone: params.phone, nextAttemptAt: params.now } });
   return true;
 }
@@ -47,10 +53,13 @@ export function isNewerSmsConsent(incoming: { optedIn: boolean; occurredAt: Date
 export async function recordSmsConsentSignal(params: Signal & { client?: Client }) {
   const client = params.client ?? await defaultClient();
   const phone = consentPhone(params.phone);
-  if (!phone || !/^\+[1-9]\d{6,14}$/.test(phone) || !params.eventKey || params.eventKey.length > 256) {
+  if (!phone || (params.source !== "twilio_invalid_number" && !/^\+[1-9]\d{6,14}$/.test(phone)) ||
+      (params.source === "twilio_invalid_number" && params.optedIn) || !params.eventKey || params.eventKey.length > 256) {
     throw new Error("sms_consent_identity_required");
   }
   const now = params.now ?? new Date(), occurredAt = params.occurredAt ?? now;
+  const reason = params.source === "twilio_invalid_number" ? "invalid_phone_number" : "customer_sms_consent";
+  const suppressionReason = params.source === "twilio_invalid_number" ? "Twilio rejected invalid phone number (21211)" : "Twilio SMS opt-out";
   if (!Number.isFinite(+occurredAt)) throw new Error("sms_consent_invalid_timestamp");
   return client.$transaction(async tx => {
     await lockPhone(tx, phone);
@@ -76,10 +85,10 @@ export async function recordSmsConsentSignal(params: Signal & { client?: Client 
         data: { isActive: false, optedBackInAt: occurredAt, source: params.source } });
     } else if (!matching.length) {
       await tx.smsOptOut.create({ data: { phone, isActive: true, optedOutAt: occurredAt, source: params.source,
-        contactId: contacts.length === 1 ? contacts[0].contactId : null, reason: "Twilio SMS opt-out" } });
+        contactId: contacts.length === 1 ? contacts[0].contactId : null, reason: suppressionReason } });
     } else {
       await tx.smsOptOut.updateMany({ where: { id: { in: matching.map(row => row.id) } },
-        data: { optedOutAt: occurredAt, source: params.source, reason: "Twilio SMS opt-out" } });
+        data: { optedOutAt: occurredAt, source: params.source, reason: suppressionReason } });
     }
     // One shared number may belong to many contacts; batch writes keep the webhook bounded.
     const eligible = contacts.filter(contact => !params.optedIn || !active.some(row =>
@@ -88,7 +97,7 @@ export async function recordSmsConsentSignal(params: Signal & { client?: Client 
     const corrections = await tx.contactOptInWritebackAction.createMany({ data: eligible.map(contact => ({
       dedupeKey: `sms-consent:${key(`${event.id}:${contact.contactId}:${event.id}`)}`, contactId: contact.contactId,
       channel: "SMS", targetField: "Contact.AttributeCONTEXT", targetValue: params.optedIn, source: params.source,
-      reason: "customer_sms_consent", smsConsentEventId: event.id, smsPhone: phone, nextAttemptAt: now,
+      reason, smsConsentEventId: event.id, smsPhone: phone, nextAttemptAt: now,
     })), skipDuplicates: true });
     return { duplicate: false, accepted: true, contactsMatched: contacts.length, corrections: corrections.count };
   }, { maxWait: 5000, timeout: 10000 });
@@ -96,8 +105,9 @@ export async function recordSmsConsentSignal(params: Signal & { client?: Client 
 
 export async function recordTwilioSmsOptOutFailure(params: { client?: Client; phone: string; providerCode?: string | null;
   eventKey: string; occurredAt?: Date; now?: Date }) {
-  if (String(params.providerCode) !== "21610") return { ignored: true };
-  return recordSmsConsentSignal({ ...params, optedIn: false, source: "twilio_21610" });
+  if (!["21610", "21211"].includes(String(params.providerCode))) return { ignored: true };
+  return recordSmsConsentSignal({ ...params, optedIn: false,
+    source: String(params.providerCode) === "21211" ? "twilio_invalid_number" : "twilio_21610" });
 }
 
 // Called only when ordinary fresh import/evaluation observes an ERP opt-in conflicting with local suppression.
@@ -118,11 +128,13 @@ export async function observeSmsOptOutMismatch(params: { client: Client; phone: 
       state = await tx.smsConsentState.create({ data: { phone, currentEventId: event.id, optedIn: false, occurredAt: event.occurredAt } });
     }
     let corrections = 0;
+    const sourceEvent = await tx.smsConsentEvent.findUnique({ where: { id: state.currentEventId } });
     const contacts = await tx.contact.findMany({ where: { contactId: { in: params.contactIds } } });
     for (const contact of contacts) {
       if (!matches(contact, phone)) continue;
       if (await createCorrection(tx, { eventId: state.currentEventId, phone, contactId: contact.contactId,
-        optedIn: false, source: "send_gate_repair", observation: (contact.lastSyncedAt ?? contact.updatedAt).toISOString(), now })) corrections++;
+        optedIn: false, source: sourceEvent?.source === "twilio_invalid_number" ? "twilio_invalid_number" : "send_gate_repair",
+        observation: (contact.lastSyncedAt ?? contact.updatedAt).toISOString(), now })) corrections++;
     }
     return corrections;
   }, { maxWait: 5000, timeout: 10000 });

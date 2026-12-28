@@ -1,3 +1,4 @@
+import { normalizeSalesOrderItemType, salesOrderDetailContractError } from "./salesOrderImportContract";
 import {
   mapAcumaticaContactOptIns,
   parseAcumaticaBoolean,
@@ -620,6 +621,13 @@ export async function importSalesOrdersForLineRequestedOn(
         continue;
       }
 
+      const detailContractError = salesOrderDetailContractError(fullOrder);
+      if (detailContractError) {
+        result.failedOrders += 1;
+        result.errors.push(errorFor(detailContractError, identity));
+        continue;
+      }
+
       if (!contactId) {
         result.skippedOrders += 1;
         result.errors.push(
@@ -1046,7 +1054,7 @@ export async function importSalesOrdersForLineRequestedOn(
                 lineNbr,
                 inventoryId: getString(getField(detail, "InventoryID")),
                 lineDescription: getString(getField(detail, "LineDescription")),
-                itemType: getString(getField(detail, "ItemType")),
+                itemType: normalizeSalesOrderItemType(getField(detail, "ItemType"))!,
                 itemClass: getString(getField(detail, "ItemClass")),
                 taxCategory: getString(getField(detail, "TaxCategory")),
                 eta: getDateValue(getField(detail, "ETA")),

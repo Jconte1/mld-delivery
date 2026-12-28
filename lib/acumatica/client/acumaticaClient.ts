@@ -1,5 +1,6 @@
 import AcumaticaService from "../auth/acumaticaService";
 import { DELIVERY_CONTACT_OPT_IN_CUSTOM_FIELDS } from "../contactOptInFields";
+import { deliveryOrderQuery, deliveryOrderKeyPath, DELIVERY_ORDER_READ_TIMEOUT_MS } from "../../erp/salesOrderRead";
 
 export const DEFAULT_DELIVERY_ENDPOINT_VERSION = "24.200.001";
 
@@ -92,7 +93,7 @@ type AcumaticaClientOptions = {
   deliveryEndpointVersion?: string;
 };
 
-type SalesOrderResponse = unknown[] | { value?: unknown[] };
+type SalesOrderResponse = unknown[] | { value?: unknown[]; OrderType?: unknown; OrderNbr?: unknown };
 
 export class AcumaticaApiError extends Error {
   status?: number;
@@ -205,26 +206,28 @@ export class AcumaticaClient {
     orderNumber: string,
     orderType?: string | null
   ): Promise<unknown[]> {
-    const filter = [
-      `OrderNbr eq ${odataString(orderNumber)}`,
-      orderType ? `OrderType eq ${odataString(orderType)}` : null,
-    ]
-      .filter(Boolean)
-      .join(" and ");
-
-    const query = new URLSearchParams({
-      $filter: filter,
-      $expand: DEFAULT_SALES_ORDER_EXPAND,
-      $custom: DEFAULT_SALES_ORDER_CUSTOM,
-    });
-
-    const response = await this.request<SalesOrderResponse>(
-      `/entity/DeliverySalesOrder/${encodeURIComponent(
-        this.deliveryEndpointVersion
-      )}/SalesOrder?${query}`
-    );
-
-    return this.toRows(response);
+    const base = `/entity/DeliverySalesOrder/${encodeURIComponent(this.deliveryEndpointVersion)}`;
+    if (!orderType?.trim()) {
+      const lookup = new URLSearchParams({ $filter: `OrderNbr eq ${odataString(orderNumber)}`, $select: "OrderType,OrderNbr", $top: "2" });
+      const rows = this.toRows(await this.request<SalesOrderResponse>(`${base}/SalesOrder?${lookup}`));
+      if (!rows.length) return [];
+      if (rows.length !== 1) throw new Error("delivery_order_type_ambiguous");
+      orderType = (rows[0] as { OrderType?: { value?: string } }).OrderType?.value;
+      if (!orderType) throw new Error("delivery_order_type_missing");
+    }
+    try {
+      const response = await this.request<SalesOrderResponse>(`${base}${deliveryOrderKeyPath(orderType, orderNumber)}?${deliveryOrderQuery("import")}`,
+        { signal: AbortSignal.timeout(DELIVERY_ORDER_READ_TIMEOUT_MS) });
+      const rows = this.toRows(response);
+      const identity = rows[0] as { OrderType?: { value?: string }; OrderNbr?: { value?: string } } | undefined;
+      if (rows.length !== 1 || identity?.OrderType?.value !== orderType.trim() || identity?.OrderNbr?.value !== orderNumber.trim()) {
+        throw new Error("delivery_order_identity_mismatch");
+      }
+      return rows;
+    } catch (error) {
+      if (error instanceof AcumaticaApiError && error.status === 404) return [];
+      throw error;
+    }
   }
 
   async fetchDeliveryContactByContactId(contactId: string): Promise<unknown[]> {
@@ -266,6 +269,9 @@ export class AcumaticaClient {
     }
     if (response && typeof response === "object" && Array.isArray(response.value)) {
       return response.value;
+    }
+    if (response && typeof response === "object" && "OrderType" in response && "OrderNbr" in response) {
+      return [response];
     }
 
     throw new AcumaticaApiError("Unexpected Acumatica SalesOrder response shape");

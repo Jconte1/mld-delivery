@@ -89,7 +89,8 @@ function targetGroup(overrides: Record<string, unknown> = {}) {
       internalLifecycleStatus: "ACTIVE",
       buyerGroup: "Builder",
       confirmVia: " WEBPAGE ",
-      acumaticaOneWeekConfirmed: false,
+      turnInDate: new Date("2026-12-21T00:00:00Z"),
+      acumaticaOneWeekConfirmed: true,
       salespersonNumber: "123",
       customerDescription: "Jones Project",
       locationDescription: "Residence",
@@ -326,13 +327,13 @@ async function validateMockedRuntimeBehavior(
     getSalespersonContactMap: async () => new Map(),
   });
   assert(
-    missingOneWeekSummary.deliveryGroupsSkippedTenDayConfirmationMissing === 1,
-    "Acumatica ONEWEEKCON true alone does not qualify without local 10-day confirmation",
+    missingOneWeekSummary.deliveryGroupsSkippedTenDayConfirmationMissing === 0,
+    "fresh ERP ONEWEEKCON true qualifies without a local 10-day confirmation",
     failures
   );
   assert(
-    missingOneWeekSummary.eventReports[0]?.reasonSkipped === "one_week_confirmation_missing",
-    "missing local 10-day confirmation skips with one_week_confirmation_missing",
+    missingOneWeekSummary.eventReports[0]?.status === "SCHEDULED",
+    "manual ERP confirmation schedules the 2-day preview without fabricating local clearance",
     failures
   );
 
@@ -347,6 +348,7 @@ async function validateMockedRuntimeBehavior(
           acumaticaWritebackStatus: "DRY_RUN",
           mismatchReason: null,
         },
+        order: { ...targetGroup().order, acumaticaOneWeekConfirmed: false },
       },
     ], { queried: false, dedupeChecked: false }) as never,
     importSalesOrders: async () => importResult(),
@@ -357,6 +359,27 @@ async function validateMockedRuntimeBehavior(
     "dry-run 10-day confirmation does not qualify 2-day",
     failures
   );
+
+  for (const acumaticaOneWeekConfirmed of [false, null, undefined]) {
+    const summary = await create2DayDeliveryReminderEvents({
+      runDate: "2026-07-20", dryRun: true,
+      prismaClient: fakeClient([withOrder(targetGroup(), { acumaticaOneWeekConfirmed })],
+        { queried: false, dedupeChecked: false }) as never,
+      importSalesOrders: async () => importResult(),
+      getSalespersonContactMap: async () => new Map(),
+    });
+    assert(summary.eventReports[0]?.reasonSkipped === "one_week_confirmation_missing",
+      "local WRITTEN clearance cannot override false or missing current ERP confirmation", failures);
+  }
+
+  const staleSummary = await create2DayDeliveryReminderEvents({
+    runDate: "2026-07-20", dryRun: true,
+    prismaClient: fakeClient([targetGroup()], { queried: false, dedupeChecked: false }) as never,
+    importSalesOrders: async () => importResult({ successfullyRefreshedOrders: [] }),
+    getSalespersonContactMap: async () => new Map(),
+  });
+  assert(staleSummary.eventReports[0]?.status === "IMPORT_NOT_REFRESHED_EXCLUDED",
+    "stored ERP true cannot qualify an order omitted from the fresh import", failures);
 
   const noChannelFlags = { queried: false, dedupeChecked: false };
   const noChannelSummary = await create2DayDeliveryReminderEvents({
@@ -455,7 +478,7 @@ async function validateMockedRuntimeBehavior(
   }
   assert(emailReport?.selectedChannel === "EMAIL", "email fallback is used when SMS is unavailable", failures);
   assert(
-    emailReport?.subject?.startsWith("Final Delivery Reminder:"),
+    emailReport?.subject?.startsWith("MLD | Final Delivery Reminder:"),
     "email fallback renders final reminder subject",
     failures
   );
@@ -501,10 +524,10 @@ async function main() {
   assertIncludes(service, "isOrderExcludedBy2DayFailedImport", "per-order import failures are excluded", failures);
   assertIncludes(service, "normalize2DayConfirmVia(order.confirmVia)", "CONFIRMVIA is evaluated from imported order state", failures);
   assertIncludes(service, "not_confirmed_in_acumatica", "missing CONFIRMVIA uses not_confirmed_in_acumatica", failures);
-  assertIncludes(service, "hasRequired2DayOneWeekConfirmation", "2-day requires local 10-day confirmation clearance", failures);
+  assertIncludes(service, "hasRequired2DayOneWeekConfirmation", "2-day checks current ERP confirmation", failures);
   assertIncludes(service, "one_week_confirmation_missing", "2-day records missing 10-day confirmation reason", failures);
-  assertIncludes(service, "isCompleteTenDayConfirmationWritebackStatus", "2-day requires completed writeback status", failures);
-  assertIncludes(service, "group.order.acumaticaOneWeekConfirmed === true", "2-day can accept imported Acumatica true only with local confirmation", failures);
+  assertNotIncludes(service, "isCompleteTenDayConfirmationWritebackStatus", "2-day does not require historical writeback status", failures);
+  assertIncludes(service, "group.order.acumaticaOneWeekConfirmed === true", "2-day requires affirmative imported ERP confirmation", failures);
   assertIncludes(service, "selectNotificationChannelWithOptOutRepair", "SMS-first/email fallback selection is used", failures);
   assertIncludes(service, "no_automated_channel_available", "no channel skip reason is implemented", failures);
   assertIncludes(service, "buildNotificationDedupeKey", "dedupe key helper is used", failures);

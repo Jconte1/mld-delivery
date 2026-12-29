@@ -1,3 +1,4 @@
+import { erpNotificationLaunchBlockReason } from "../notifications/notificationLaunchEligibility";
 import { normalizeSalesOrderItemType, salesOrderDetailContractError } from "./salesOrderImportContract";
 import {
   mapAcumaticaContactOptIns,
@@ -22,9 +23,10 @@ import { persistOrderReadiness } from "@/lib/delivery-readiness/orderLineReadine
 import { prisma } from "@/lib/prisma";
 import { observeImportedSmsConsent } from "../notifications/smsConsentSync";
 import { explicitDeliveryOrders, assertExplicitDeliveryOrders } from "../notifications/explicitDeliveryRun";
-import { isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
+import { isEligibleDeliveryOrderStatus, isExcludedDeliveryOrderType } from "@/lib/acumatica/client/acumaticaClient";
 
 export type ImportSalesOrdersResult = {
+  excludedOrders?: Array<{ orderType: string | null; orderNumber: string; reason: string }>;
   deliveryContactWarnings?: Array<{ orderType: string; orderNumber: string; reason: string }>;
   requestedOn: string;
   qualifyingOrdersFetched: number;
@@ -163,6 +165,7 @@ function emptyResult(requestedOn: string): ImportSalesOrdersResult {
     changeEventsDeduped: 0,
     skippedOrders: 0,
     failedOrders: 0,
+    excludedOrders: [],
     errors: [],
   };
 }
@@ -520,6 +523,7 @@ export async function importSalesOrdersForLineRequestedOn(
   result.qualifyingOrdersFetched = qualifyingRows.length;
 
   const qualifyingOrders = new Map<string, OrderIdentity>();
+  const discoveryExcludedOrders = new Set<string>();
   for (const row of qualifyingRows) {
     const identity = getOrderIdentity(row);
     if (!identity.orderNumber) {
@@ -541,11 +545,27 @@ export async function importSalesOrdersForLineRequestedOn(
       continue;
     }
 
-    qualifyingOrders.set(orderKey(lookup.orderType, lookup.orderNumber), lookup);
+    const key = orderKey(lookup.orderType, lookup.orderNumber);
+    const status = getString(getField(row, "Status"));
+    const discoveryBlock = status && !isEligibleDeliveryOrderStatus(status)
+      ? "ineligible_order_status"
+      : row && typeof row === "object" && "Date" in row
+        ? erpNotificationLaunchBlockReason(row) : null;
+    if (discoveryBlock) {
+      qualifyingOrders.delete(key);
+      if (!discoveryExcludedOrders.has(key)) {
+        discoveryExcludedOrders.add(key);
+        result.skippedOrders += 1;
+        result.excludedOrders!.push({ ...lookup, reason: discoveryBlock });
+      }
+      continue;
+    }
+    if (!discoveryExcludedOrders.has(key)) qualifyingOrders.set(key, lookup);
   }
 
   if (options.includeUnqualifiedOrderLookups || explicitOnly) {
     for (const lookup of lookups ?? []) {
+      if (discoveryExcludedOrders.has(orderKey(lookup.orderType ?? null, lookup.orderNumber))) continue;
       qualifyingOrders.set(orderKey(lookup.orderType ?? null, lookup.orderNumber), {
         orderNumber: lookup.orderNumber,
         orderType: lookup.orderType ?? null,
@@ -593,7 +613,6 @@ export async function importSalesOrdersForLineRequestedOn(
 
     for (const fullOrder of matchingRows) {
       const identity = getOrderIdentity(fullOrder);
-      const contactId = getString(getField(fullOrder, "ContactID"));
 
       if (!identity.orderNumber) {
         result.skippedOrders += 1;
@@ -615,9 +634,22 @@ export async function importSalesOrdersForLineRequestedOn(
         continue;
       }
 
+      if (!isEligibleDeliveryOrderStatus(getString(getField(fullOrder, "Status")))) {
+        result.skippedOrders += 1;
+        result.excludedOrders!.push({ orderType: identity.orderType, orderNumber: identity.orderNumber, reason: "ineligible_order_status" });
+        continue;
+      }
+
       if (isExcludedDeliveryOrderType(identity.orderType)) {
         result.skippedOrders += 1;
-        result.errors.push(errorFor("excluded_order_type", identity));
+        result.excludedOrders!.push({ orderType: identity.orderType, orderNumber: identity.orderNumber, reason: "excluded_order_type" });
+        continue;
+      }
+
+      const launchBlock = erpNotificationLaunchBlockReason(fullOrder);
+      if (launchBlock) {
+        result.skippedOrders += 1;
+        result.excludedOrders!.push({ orderType: identity.orderType, orderNumber: identity.orderNumber, reason: launchBlock });
         continue;
       }
 
@@ -628,6 +660,7 @@ export async function importSalesOrdersForLineRequestedOn(
         continue;
       }
 
+      const contactId = getString(getField(fullOrder, "ContactID"));
       if (!contactId) {
         result.skippedOrders += 1;
         result.errors.push(

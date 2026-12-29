@@ -1,5 +1,6 @@
 // Soft launch applies to ERP Turn In Date (SalesOrder.Date), not delivery date.
 // Set to null to retire this restriction without adding an environment switch.
+// Keep Queue's delivery discovery cutoff aligned when changing or retiring it.
 export const NOTIFICATION_TURN_IN_DATE_CUTOFF: string | null = "2026-12-21";
 
 export function notificationLaunchBlockReason(turnInDate: unknown):

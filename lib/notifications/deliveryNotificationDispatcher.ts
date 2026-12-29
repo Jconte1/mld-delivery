@@ -794,6 +794,10 @@ function currentDispatchSafetyBlockReason(params: {
   const dateMismatchReason = activeDeliveryLineDateMismatch(event);
   if (dateMismatchReason) return dateMismatchReason;
 
+  if (event.intervalType === NotificationIntervalType.DAY_2 && event.order.acumaticaOneWeekConfirmed !== true) {
+    return "one_week_confirmation_missing";
+  }
+
   if (intervalRequiresOpenOneWeekConfirmation(event.intervalType)) {
     const block = paymentLifecycleBlockReason(event.order);
     if (block) return block;

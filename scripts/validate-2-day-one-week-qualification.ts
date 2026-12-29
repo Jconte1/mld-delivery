@@ -67,10 +67,10 @@ async function main() {
   } = await import("../lib/notifications/create2DayDeliveryReminderEvents");
 
   assert(
-    !hasRequired2DayOneWeekConfirmation(
+    hasRequired2DayOneWeekConfirmation(
       group({ localConfirmed: null, acumaticaOneWeekConfirmed: true })
     ),
-    "Acumatica ONEWEEKCON true alone does not qualify 2-day",
+    "fresh ERP confirmation qualifies without an automation-created local record",
     failures
   );
   assert(
@@ -88,17 +88,17 @@ async function main() {
     failures
   );
   assert(
-    hasRequired2DayOneWeekConfirmation(
+    !hasRequired2DayOneWeekConfirmation(
       group({ localConfirmed: true, acumaticaWritebackStatus: "WRITTEN" })
     ),
-    "local confirmed with WRITTEN status qualifies 2-day",
+    "historical WRITTEN status cannot override current ERP false",
     failures
   );
   assert(
-    hasRequired2DayOneWeekConfirmation(
+    !hasRequired2DayOneWeekConfirmation(
       group({ localConfirmed: true, acumaticaWritebackStatus: "ALREADY_TRUE" })
     ),
-    "local confirmed with ALREADY_TRUE status qualifies 2-day",
+    "historical ALREADY_TRUE status cannot override current ERP false",
     failures
   );
   assert(
@@ -109,11 +109,11 @@ async function main() {
         acumaticaOneWeekConfirmed: true,
       })
     ),
-    "local confirmed plus imported Acumatica true qualifies even if previous queue status is not complete",
+    "current ERP true qualifies independently of previous queue status",
     failures
   );
   assert(
-    !hasRequired2DayOneWeekConfirmation(
+    hasRequired2DayOneWeekConfirmation(
       group({
         localConfirmed: false,
         acumaticaWritebackStatus: "MISMATCH_BALANCE_DUE",
@@ -121,9 +121,15 @@ async function main() {
         acumaticaOneWeekConfirmed: true,
       })
     ),
-    "mismatch/manual override does not qualify 2-day",
+    "current ERP true supersedes historical local payment mismatch for the non-payment 2-day reminder",
     failures
   );
+
+  for (const value of [null, undefined, false]) {
+    const candidate = group({ localConfirmed: true, acumaticaWritebackStatus: "WRITTEN" });
+    (candidate as { order: { acumaticaOneWeekConfirmed: unknown } }).order.acumaticaOneWeekConfirmed = value;
+    assert(!hasRequired2DayOneWeekConfirmation(candidate), "missing or false ERP confirmation fails closed", failures);
+  }
 
   if (failures.length > 0) {
     console.error("2-day one-week qualification validation failed:");

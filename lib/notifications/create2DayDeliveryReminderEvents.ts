@@ -36,10 +36,6 @@ import {
   render2DayDeliveryReminderSms,
 } from "@/lib/notifications/deliveryReminder2Day";
 import {
-  DELIVERY_TEN_DAY_CONFIRMATION_REASONS,
-  isCompleteTenDayConfirmationWritebackStatus,
-} from "@/lib/notifications/deliveryTenDayConfirmation";
-import {
   FRESH_IMPORT_FAILED_SKIP_REASON,
   FRESH_IMPORT_NOT_REFRESHED_SKIP_REASON,
   getFreshImportFailedOrders,
@@ -281,19 +277,8 @@ export function is2DayDeliveryGroupEligible(group: DeliveryReminder2DayTargetGro
 export function hasRequired2DayOneWeekConfirmation(
   group: DeliveryReminder2DayTargetGroup
 ) {
-  const confirmation = group.tenDayConfirmation;
-  if (!confirmation?.localConfirmed) return false;
-  if (
-    confirmation.mismatchReason ===
-    DELIVERY_TEN_DAY_CONFIRMATION_REASONS.mismatchPaymentNotCleared
-  ) {
-    return false;
-  }
-
-  return (
-    isCompleteTenDayConfirmationWritebackStatus(confirmation.acumaticaWritebackStatus) ||
-    group.order.acumaticaOneWeekConfirmed === true
-  );
+  // The current import's ERP confirmation is authoritative, including manual confirmation.
+  return group.order.acumaticaOneWeekConfirmed === true;
 }
 
 function tenDayConfirmationReport(group: DeliveryReminder2DayTargetGroup) {

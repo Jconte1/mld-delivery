@@ -1,3 +1,4 @@
+import { NOTIFICATION_TURN_IN_DATE_CUTOFF } from "../../notifications/notificationLaunchEligibility";
 import AcumaticaService from "../auth/acumaticaService";
 import { DELIVERY_CONTACT_OPT_IN_CUSTOM_FIELDS } from "../contactOptInFields";
 import { deliveryOrderQuery, deliveryOrderKeyPath, DELIVERY_ORDER_READ_TIMEOUT_MS } from "../../erp/salesOrderRead";
@@ -68,10 +69,20 @@ export const DEFAULT_ALLOWED_STATUSES = [
   "Back Order",
   "On Hold but Approved",
   "Shipping",
-  "Completed",
-  "Canceled",
-  "Cancelled",
 ];
+
+function normalizeDeliveryOrderStatus(status: string) {
+  return status.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function allowedDeliveryOrderStatuses(requested: readonly string[] = DEFAULT_ALLOWED_STATUSES) {
+  const statuses = new Set(requested.map(normalizeDeliveryOrderStatus));
+  return DEFAULT_ALLOWED_STATUSES.filter(status => statuses.has(normalizeDeliveryOrderStatus(status)));
+}
+
+export function isEligibleDeliveryOrderStatus(status: string | null | undefined) {
+  return status != null && allowedDeliveryOrderStatuses([status]).length > 0;
+}
 
 export type FetchSalesOrdersParams = {
   requestedOn: Date | string;
@@ -184,15 +195,21 @@ export class AcumaticaClient {
     requestedOn: Date | string,
     params: Omit<FetchQualifyingSalesOrdersParams, "requestedOn"> = {}
   ): Promise<unknown[]> {
+    const allowedStatuses = allowedDeliveryOrderStatuses(params.allowedStatuses);
+    if (!allowedStatuses.length) return [];
     const query = new URLSearchParams({
-      $filter: buildSalesOrderFilter({
-        requestedOn,
-        requestedOnField: "LineRequestedOn",
-        excludedOrderTypes: params.excludedOrderTypes,
-        allowedShipVia: params.allowedShipVia,
-        allowedStatuses: params.allowedStatuses ?? DEFAULT_ALLOWED_STATUSES,
-      }),
-      $select: "OrderNbr,OrderType,Status,ShipVia,LineRequestedOn",
+      $filter: [
+        // Prefilter conservatively across offsets; the importer checks the exact ERP calendar date.
+        ...(NOTIFICATION_TURN_IN_DATE_CUTOFF ? [`Date ge datetimeoffset'${NOTIFICATION_TURN_IN_DATE_CUTOFF}T00:00:00+14:00'`] : []),
+        buildSalesOrderFilter({
+          requestedOn,
+          requestedOnField: "LineRequestedOn",
+          excludedOrderTypes: params.excludedOrderTypes,
+          allowedShipVia: params.allowedShipVia,
+          allowedStatuses,
+        }),
+      ].join(" and "),
+      $select: "OrderNbr,OrderType,Status,ShipVia,LineRequestedOn,Date",
     });
 
     const response = await this.request<SalesOrderResponse>(
